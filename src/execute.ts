@@ -1121,7 +1121,7 @@ function casePrompt(suite: Suite, c: ManualCase): string {
 Module: ${suite.module}
 How the module should work:
 <<<
-${suite.about || suite.summary}
+${suiteDescription(suite)}
 >>>
 
 Test case ${c.id}: ${c.title}
@@ -1162,7 +1162,7 @@ export async function executeSuite(
   const activity = activityLog(outDir, hooks.onEvent);
   const emit = activity.emit;
   activity.line(`START    ${suite.panel} panel (${config.baseUrl}) · ${suite.module}: ${cases.length} case(s)`);
-  const feature: Feature = { name: "suite", description: suite.about || suite.summary, panel: suite.panel, requiresAuth: true };
+  const feature: Feature = { name: "suite", description: suiteDescription(suite), panel: suite.panel, requiresAuth: true };
 
   const usage: RunUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const startedAt = new Date().toISOString();
@@ -1208,7 +1208,7 @@ export async function executeSuite(
   const report = await writeReport(outDir, {
     feature: `${suite.module}: ${results.length} test case(s)`,
     module: suite.module,
-    description: suite.about || suite.summary,
+    description: suiteDescription(suite),
     panel: suite.panel,
     baseUrl: config.baseUrl,
     model: config.model,
@@ -1216,7 +1216,7 @@ export async function executeSuite(
     finishedAt: new Date().toISOString(),
     usage,
     results,
-    inputs: { about: suite.about || suite.summary },
+    inputs: { about: suiteDescription(suite) },
     events: activity.events,
     error,
   });
@@ -1233,4 +1233,10 @@ export async function executeSuite(
   });
   await activity.flush();
   return { report, results };
+}
+
+/** What the tester is told about a suite's module: the engineer's notes and rules, plus the summary of the documents. */
+function suiteDescription(suite: Suite): string {
+  const parts = [suite.about?.trim(), suite.summary?.trim() && `Summary of the module's documents:\n${suite.summary.trim()}`];
+  return parts.filter(Boolean).join("\n\n");
 }
