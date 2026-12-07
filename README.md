@@ -1,0 +1,142 @@
+# QA Agent
+
+**An AI tester for web apps.** Give it a module's requirement documents and design screenshots, and it
+writes the manual test cases. Approve the cases, and it runs them itself in a real browser, the way a
+manual tester would, then hands you a discrepancy report with a screenshot of every step.
+
+It is a plain Node.js web app with a browser UI. It works with Claude or with any OpenAI-compatible
+provider, including free ones (Gemini, Groq, OpenRouter) and fully local models (Ollama, LM Studio).
+
+---
+
+## What it does
+
+| | |
+|---|---|
+| **Generate test cases** | Upload requirement documents (PDF, Word) and design screenshots for a module. QA Agent can also look at the live app. It writes a structured suite: positive, negative, boundary, edge, validation, UI and permission cases, each with steps, test data, an expected result and its source (document, design, live app or an assumption it flags). |
+| **Export to Excel** | Download the suite as a formatted workbook: a summary sheet plus one sheet per screen, with Actual Result and Pass / Fail / Blocked columns ready for manual execution. |
+| **Run tests in a real browser** | An AI tester opens Chromium, signs in to the right panel and works through the approved cases step by step. You can watch it live in the **Live run** panel. |
+| **Discrepancy reports** | Each run produces a report of what passed, what failed and why. Every step comes with a screenshot and its URL. Reports are shareable as PDF and as a single self-contained HTML file, with CSV and JSON for raw data. |
+| **Bugs found** | All failures across runs, collected in one list for triage. |
+| **Saved tasks** | Every workflow that passes is remembered, with its data as editable fields. Rerun it later with new data in one click. |
+| **Multiple panels** | Separate URLs and logins for different roles of the app under test (e.g. admin, buyer, supplier). |
+| **Team access** | Share it on the office network or deploy it to a server. Teammates sign in with a team password; settings and AI keys need the admin password. |
+
+### Built-in safety
+
+- **Host allow-list.** The tester may only open host names listed in `ALLOWED_HOSTS`. Anything else is refused.
+- **Destructive-action guard.** Buttons matching *delete, remove, pay, purchase, send, cancel, logout*
+  are blocked unless a feature explicitly allows them. The run stops as *blocked* rather than working around the guard.
+- **Secrets stay local.** API keys and panel logins live in `.env` files that are git-ignored.
+
+---
+
+## Quick start
+
+Requires **Node.js 20+**.
+
+```bash
+git clone https://github.com/vipin-yadavQA/QA-Agent.git
+cd QA-Agent
+npm install
+npx playwright install chromium
+
+cp .env.example .env               # shared settings
+cp .env.panel.example .env.admin   # URL + login for a panel (repeat for .env.buyer, .env.supplier)
+
+npm run ui                         # open http://localhost:4800
+```
+
+On Windows you can double-click **`QA Agent.cmd`** instead; it starts the server and opens the app window.
+
+Then, in the app:
+
+1. **AI provider** (top right): pick a provider, paste the key, *Load models*, choose one, *Test connection*, *Save*.
+2. **Settings**: set each panel's URL, allowed hosts and test login.
+3. **Generate test cases**: upload the module's documents and screenshots, review the cases, export to Excel or run them.
+
+---
+
+## AI providers
+
+| Provider | Cost | Notes |
+|---|---|---|
+| Anthropic Claude | paid | Best results for browser testing; reads PDFs natively. |
+| Google Gemini | free tier | Good free choice; supports tools and images. |
+| Groq | free tier | Very fast. Pick a model with tool use. |
+| OpenRouter | free models | `:free` models cost nothing (rate-limited). |
+| Ollama / LM Studio | free, local | Data never leaves your machine; needs a capable PC. |
+| OpenAI, Mistral, DeepSeek, … | paid | Any OpenAI-compatible API. |
+
+Browser runs need a model with **tool calling**; screenshots need **vision**. *Test connection* checks both.
+Small free models handle test-case generation well but can get lost on long browser workflows.
+
+---
+
+## Command line
+
+The same pipeline is also available without the UI:
+
+```bash
+npm run qa -- explore  -f features/example.yaml   # crawl the app, save page snapshots
+npm run qa -- generate -f features/example.yaml   # LLM writes a test plan
+npm run qa -- execute  -f features/example.yaml   # AI tester runs approved tests, writes a report
+npm run qa -- codegen  -f features/example.yaml   # turn approved tests into a Playwright spec
+npm test                                          # run generated Playwright specs
+```
+
+A feature file describes what to test:
+
+```yaml
+name: homepage
+description: The public landing page.
+startPath: /
+panel: admin          # which .env.<panel> to use
+maxPages: 3
+focus:
+  - Main heading and hero content are visible
+  - Primary navigation links go to the right pages
+```
+
+See `features/purchase-orders.yaml.example` for every option (test data, multiple start paths, allowed actions).
+
+---
+
+## Deploy on a server
+
+QA Agent ships with a `Dockerfile` and `docker-compose.yml`. On any Linux VM with Docker and 2 GB+ RAM:
+
+```bash
+mkdir data && cp deploy/server.env.example data/.env   # set passwords and UI_HOSTS
+docker compose up -d --build
+```
+
+Full instructions, including HTTPS and using a local Ollama, are in **[DEPLOY.md](DEPLOY.md)**.
+
+---
+
+## Project layout
+
+```
+src/
+  ui-server.ts    web server and API for the browser UI
+  suites.ts       test-case generation from documents and designs
+  suite-excel.ts  Excel export
+  execute.ts      AI tester that drives the browser
+  report.ts       discrepancy reports (HTML, PDF, CSV, JSON)
+  tasks.ts        saved, rerunnable workflows
+  ai.ts           provider-agnostic LLM layer (Anthropic + OpenAI-compatible)
+  explore.ts      crawler and page snapshots
+  generate.ts     test plans from exploration (CLI)
+  codegen.ts      Playwright spec generation (CLI)
+  config.ts       settings and panels
+ui/               browser UI
+features/         feature descriptions for the CLI
+deploy/           server settings template
+```
+
+Run data (reports, suites, saved tasks) is written to `.qa/` and is not committed.
+
+## Tech stack
+
+TypeScript · Node.js · Playwright · Anthropic SDK / OpenAI-compatible APIs · ExcelJS · Docker
