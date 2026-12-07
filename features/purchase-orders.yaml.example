@@ -1,0 +1,26 @@
+# Rename to .yaml to enable. URL and login come from .env.<panel> for the panel below.
+name: purchase-order-approval
+panel: admin
+description: >
+  Approvers can view pending purchase orders, approve or reject them,
+  and add a comment on rejection. Orders above the approver's limit
+  must route to a senior approver.
+startPaths:
+  - /purchase-orders
+  - /purchase-orders?status=pending
+requiresAuth: true
+maxPages: 5
+focus:
+  - Approving an order within the approver's limit
+  - Rejecting requires a comment
+  - Orders above the limit route to a senior approver
+testData:
+  approverLimit: 5000
+  validOrderAmount: 1200
+  overLimitOrderAmount: 7500
+  rejectionComment: "Budget exceeded for Q4"
+# "Purchase Orders" matches the blocked word "purchase", so the nav link must be allowed explicitly.
+allowedActions:
+  - Approve
+  - Reject
+  - Purchase Orders

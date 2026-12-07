@@ -1,0 +1,19 @@
+# A feature describes what the agent should explore and test.
+name: homepage
+description: >
+  The public landing page. Users should be able to see the main heading,
+  navigate via the top menu, and reach the contact / sign-up pages.
+startPath: /
+requiresAuth: false
+maxPages: 3
+focus:
+  - Main heading and hero content are visible
+  - Primary navigation links go to the right pages
+  - Any forms validate required fields
+
+# Optional fields (see features/purchase-orders.yaml.example for a full example):
+#   panel:           admin | buyer | supplier   which .env.<panel> (URL + login) to use
+#   startPaths:      [/a, /b]          several entry points; overrides startPath
+#   testData:        { key: value }    values the LLM uses in fills and boundary tests
+#   allowedActions:  [Reject]          controls that may be clicked even though their name
+#                                      matches delete|remove|pay|purchase|send|cancel|logout

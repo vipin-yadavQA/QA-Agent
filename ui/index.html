@@ -1,0 +1,1273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA Agent</title>
+<link rel="icon" type="image/png" href="/assets/qa-agent-256.png">
+<link rel="shortcut icon" href="/assets/qa-agent.ico">
+<style>
+:root {
+  --bg: #f5f6f8; --surface: #ffffff; --surface-2: #f0f2f5; --fg: #1b1d21; --muted: #646a73; --line: #e2e5ea;
+  --accent: #2f7d5b; --accent-fg: #ffffff; --accent-soft: #e6f2ec;
+  --pass: #1a7f37; --fail: #c62828; --blocked: #9a6700; --info: #2459c4;
+  --crit: #b71c1c; --major: #d35400; --minor: #8a6d00; --trivial: #5f6368;
+  --radius: 12px; --shadow: 0 1px 2px rgba(0,0,0,.04), 0 2px 8px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111214; --surface: #1a1c1f; --surface-2: #222529; --fg: #e9eaec; --muted: #9ba1a9; --line: #2d3036;
+    --accent: #4fb386; --accent-fg: #0d1a14; --accent-soft: #1b2e25;
+    --pass: #4ac26b; --fail: #ff6b6b; --blocked: #e3b341; --info: #7aa7ff;
+    --crit: #ff6b6b; --major: #ffa657; --minor: #e3b341; --trivial: #9ba1a9;
+    --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+header h1 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+header .logo { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); color: var(--accent-fg); display: grid; place-items: center; font-weight: 800; font-size: 13px; }
+header .meta { color: var(--muted); font-size: 12px; text-align: right; }
+main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 48px; display: grid; grid-template-columns: minmax(320px, 460px) 1fr; gap: 18px; }
+.full { grid-column: 1 / -1; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; min-width: 0; }
+.card h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+label { display: block; font-weight: 600; margin: 14px 0 6px; }
+label .hint { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 4px; }
+textarea, input[type=text], input[type=password], input[type=search], select { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; font: inherit; color: var(--fg); background: var(--surface-2); }
+textarea { resize: vertical; }
+textarea:focus, input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+#about { min-height: 80px; } #instructions { min-height: 140px; } #testData { min-height: 70px; }
+.panels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.panel-opt { position: relative; margin: 0; font-weight: 400; min-width: 0; }
+.panel-opt input { position: absolute; opacity: 0; }
+.panel-opt span { display: block; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); cursor: pointer; text-transform: capitalize; font-weight: 600; }
+.panel-opt small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; text-transform: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-opt input:checked + span { border-color: var(--accent); background: var(--accent-soft); }
+.panel-opt input:focus-visible + span { outline: 2px solid var(--accent); }
+.panel-opt input:disabled + span { opacity: .5; cursor: not-allowed; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--pass); }
+.dot.off { background: var(--fail); }
+.examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { border: 1px solid var(--line); background: var(--surface-2); color: var(--fg); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; font: inherit; font-size: 12px; }
+.chip:hover { border-color: var(--accent); }
+details.more { margin-top: 12px; }
+details.more summary { cursor: pointer; color: var(--muted); }
+.actions { display: flex; gap: 8px; margin-top: 16px; }
+button.primary, button.secondary { border-radius: 8px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
+button.primary { background: var(--accent); color: var(--accent-fg); flex: 1; }
+button.secondary { background: transparent; color: var(--fail); border-color: var(--fail); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.note { color: var(--muted); font-size: 12px; margin-top: 8px; }
+.err-msg { color: var(--fail); }
+.right { display: grid; gap: 18px; align-content: start; min-width: 0; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid currentColor; text-transform: uppercase; white-space: nowrap; }
+.st-idle { color: var(--muted); } .st-running { color: var(--info); } .st-pass { color: var(--pass); } .st-fail { color: var(--fail); } .st-blocked { color: var(--blocked); }
+.spinner { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.screen { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; aspect-ratio: 16 / 10; display: grid; place-items: center; overflow: hidden; margin-top: 10px; }
+.screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.screen .empty { color: var(--muted); padding: 20px; text-align: center; }
+.shot-caption { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.timeline { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; border-top: 1px solid var(--line); }
+.timeline li { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 6px 2px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.timeline time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.k-model { color: var(--muted); font-style: italic; } .k-status { font-weight: 600; } .k-err { color: var(--fail); }
+code { font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+.result p { margin: 8px 0; }
+.sev { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; border: 1px solid currentColor; white-space: nowrap; }
+.sev-critical { color: var(--crit); } .sev-major { color: var(--major); } .sev-minor { color: var(--minor); } .sev-trivial { color: var(--trivial); }
+a { color: var(--accent); }
+.counts { display: flex; gap: 8px; flex-wrap: wrap; }
+.count { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 12px; background: var(--surface-2); }
+.count b { font-size: 15px; margin-right: 4px; }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.filters select, .filters input { width: auto; min-width: 140px; padding: 6px 8px; }
+.filters input { flex: 1; min-width: 180px; }
+.bug { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; background: var(--surface); }
+.bug summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 90px 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; }
+.bug summary::-webkit-details-marker { display: none; }
+.bug summary .t { font-weight: 600; }
+.bug summary .sub { color: var(--muted); font-size: 12px; }
+.bug[open] summary { border-bottom: 1px solid var(--line); }
+.bug .body { padding: 10px 12px 12px; display: grid; grid-template-columns: 1fr 260px; gap: 14px; }
+@media (max-width: 700px) { .bug .body { grid-template-columns: 1fr; } .bug summary { grid-template-columns: 1fr; } }
+.bug dl { display: grid; grid-template-columns: 90px 1fr; gap: 4px 10px; margin: 0; font-size: 13px; }
+.bug dt { color: var(--muted); } .bug dd { margin: 0; }
+.bug .ev img { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.muted { color: var(--muted); }
+.hidden { display: none !important; }
+.offline { background: var(--fail); color: #fff; padding: 10px 20px; font-size: 14px; position: sticky; top: 0; z-index: 3; }
+
+/* Header actions */
+.head-right { display: flex; align-items: center; gap: 14px; }
+button.ghost { background: var(--surface-2); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+button.ghost:hover { border-color: var(--accent); }
+button.small { padding: 5px 10px; font-size: 12px; }
+
+/* Settings dialog */
+dialog { border: 1px solid var(--line); border-radius: var(--radius); padding: 0; width: min(560px, calc(100vw - 32px)); background: var(--surface); color: var(--fg); box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+.dlg-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.dlg-head h2 { margin: 0; font-size: 16px; color: var(--fg); text-transform: none; letter-spacing: 0; }
+.dlg-body { padding: 4px 16px 16px; }
+.tabs { display: flex; gap: 6px; margin-top: 12px; }
+.tab { flex: 1; border: 1px solid var(--line); background: var(--surface-2); color: var(--fg); border-radius: 8px; padding: 7px; font: inherit; font-weight: 600; cursor: pointer; text-transform: capitalize; }
+.tab[aria-selected=true] { border-color: var(--accent); background: var(--accent-soft); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+@media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } }
+
+/* Test-case generation */
+.gen { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 18px; }
+@media (max-width: 900px) { .gen { grid-template-columns: 1fr; } }
+.drop { border: 2px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; color: var(--muted); cursor: pointer; background: var(--surface-2); }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop strong { color: var(--fg); }
+.files { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
+.files li { display: grid; grid-template-columns: 40px 1fr auto; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font-size: 13px; }
+.files img, .files .doc-ico { width: 40px; height: 30px; object-fit: cover; border-radius: 4px; background: var(--surface-2); display: grid; place-items: center; font-size: 10px; color: var(--muted); font-weight: 700; }
+.files .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
+.check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-weight: 400; }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.progress { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13px; }
+.progress li { padding: 3px 0; color: var(--muted); }
+.progress li:last-child { color: var(--fg); font-weight: 600; }
+.suite-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+.suite-bar select { width: auto; min-width: 130px; padding: 6px 8px; }
+.type-tag { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; background: var(--surface-2); border: 1px solid var(--line); white-space: nowrap; }
+.case { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
+.case summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 22px 70px 96px 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; }
+.case summary::-webkit-details-marker { display: none; }
+@media (max-width: 700px) { .case summary { grid-template-columns: 22px 1fr; } .case summary .hide-sm { display: none; } }
+.case summary input { width: 16px; height: 16px; accent-color: var(--accent); }
+.case .cbody { padding: 4px 12px 12px 40px; font-size: 13px; }
+.case .cbody ol { margin: 4px 0 8px; padding-left: 18px; }
+.case-status { font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.gaps { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.design-thumbs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.design-thumbs img { height: 54px; border: 1px solid var(--line); border-radius: 6px; }
+
+/* Saved tasks */
+.task { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; }
+.task > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; }
+.task > summary::-webkit-details-marker { display: none; }
+.task .t { font-weight: 600; }
+.task .sub { color: var(--muted); font-size: 12px; }
+.task[open] > summary { border-bottom: 1px solid var(--line); }
+.task .tbody { padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 800px) { .task .tbody { grid-template-columns: 1fr; } }
+.task pre { white-space: pre-wrap; font: inherit; margin: 0; background: var(--surface-2); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.field-row { display: grid; grid-template-columns: minmax(90px, 38%) 1fr 28px; gap: 6px; margin-bottom: 6px; align-items: center; }
+.field-row input { padding: 7px 8px; }
+.field-row button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
+.task ol.path { margin: 4px 0 0; padding-left: 20px; font-size: 12px; color: var(--muted); max-height: 180px; overflow-y: auto; }
+.task .runs { font-size: 12px; margin-top: 8px; }
+.task .runs a { margin-right: 8px; }
+.task-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.task-actions .primary { flex: 0 0 auto; }
+.share-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+a.dl { display: inline-block; text-decoration: none; background: var(--accent); color: var(--accent-fg); border-radius: 8px; padding: 7px 14px; font-weight: 600; }
+a.dl:hover { filter: brightness(1.08); }
+.nowrap { white-space: nowrap; }
+button.danger { background: transparent; color: var(--fail); border: 1px solid var(--fail); border-radius: 8px; padding: 8px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="logo">QA</span> QA Agent</h1>
+  <div class="head-right">
+    <div class="meta" id="meta">Connecting…</div>
+    <button type="button" class="ghost hidden" id="shareBtn" title="Copy the link teammates use">Share link</button>
+    <button type="button" class="ghost" id="openAi">AI provider</button>
+    <button type="button" class="ghost" id="openSettings">Settings</button>
+    <button type="button" class="ghost hidden" id="signOut">Sign out</button>
+  </div>
+</header>
+
+<div class="offline hidden" id="offline" role="alert">
+  <strong>QA Agent isn't running.</strong> Double-click <strong>QA Agent</strong> on your desktop to start it, and keep its window open. This page reconnects by itself.
+</div>
+
+<dialog id="settings" aria-labelledby="settings-h">
+  <form id="settingsForm" method="dialog">
+    <div class="dlg-head">
+      <h2 id="settings-h">Panel URLs and logins</h2>
+      <button type="button" class="ghost small" id="closeSettings" aria-label="Close">Close</button>
+    </div>
+    <div class="dlg-body">
+      <div class="tabs" role="tablist" id="settingsTabs"></div>
+      <label for="sBaseUrl">Panel URL <span class="hint">a full login link is fine too</span></label>
+      <input type="text" id="sBaseUrl" placeholder="https://staging.example.com" autocomplete="off">
+      <div class="grid2">
+        <div>
+          <label for="sLoginPath">Login page path</label>
+          <input type="text" id="sLoginPath" placeholder="/auth/login" autocomplete="off">
+        </div>
+        <div>
+          <label for="sHosts">Allowed hosts <span class="hint">optional</span></label>
+          <input type="text" id="sHosts" placeholder="taken from the URL" autocomplete="off">
+        </div>
+      </div>
+      <label for="sUser">Username / email</label>
+      <input type="text" id="sUser" autocomplete="off">
+      <label for="sPass">Password <span class="hint" id="sPassHint"></span></label>
+      <input type="password" id="sPass" autocomplete="new-password">
+      <div class="note">Saved only on this computer, in the panel's .env file. The password is never shown again.</div>
+      <div class="actions">
+        <button type="submit" class="primary" id="saveSettings">Save</button>
+      </div>
+      <div class="note" id="settingsMsg" role="status"></div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="aiDlg" aria-labelledby="ai-h">
+  <form id="aiForm" method="dialog">
+    <div class="dlg-head">
+      <h2 id="ai-h">AI provider</h2>
+      <button type="button" class="ghost small" id="closeAi" aria-label="Close">Close</button>
+    </div>
+    <div class="dlg-body">
+      <label for="aiPreset">Provider</label>
+      <select id="aiPreset">
+        <option value="anthropic">Anthropic Claude</option>
+        <option value="openai">OpenAI</option>
+        <option value="gemini">Google Gemini (has a free tier)</option>
+        <option value="groq">Groq (has a free tier)</option>
+        <option value="openrouter">OpenRouter (many free models)</option>
+        <option value="mistral">Mistral</option>
+        <option value="deepseek">DeepSeek</option>
+        <option value="ollama">Ollama: free, runs on your own computer</option>
+        <option value="lmstudio">LM Studio: free, runs on your own computer</option>
+        <option value="custom">Other OpenAI-compatible API</option>
+      </select>
+      <div class="note" id="aiPresetNote"></div>
+      <div id="aiUrlRow">
+        <label for="aiBaseUrl">API address</label>
+        <input type="text" id="aiBaseUrl" autocomplete="off" placeholder="https://…/v1">
+      </div>
+      <label for="aiKey">API key <span class="hint" id="aiKeyHint"></span></label>
+      <input type="password" id="aiKey" autocomplete="new-password">
+      <label for="aiModel">Model <span class="hint">pick from the list or type its name</span></label>
+      <div class="row" style="flex-wrap:nowrap">
+        <input type="text" id="aiModel" list="aiModels" autocomplete="off" style="flex:1">
+        <button type="button" class="ghost" id="aiLoadModels">Load models</button>
+      </div>
+      <datalist id="aiModels"></datalist>
+      <div class="grid2">
+        <label class="check"><input type="checkbox" id="aiVision" checked> Model can see images</label>
+        <div>
+          <label for="aiMaxTokens">Max output tokens</label>
+          <input type="text" id="aiMaxTokens" inputmode="numeric" placeholder="8192">
+        </div>
+      </div>
+      <div class="note">Browser test runs need a model with <strong>tool (function) calling</strong>; screenshots and design files need <strong>vision</strong>. Small free models can generate test cases but often struggle to drive a browser. Use <em>Test connection</em> to check.</div>
+      <div class="actions">
+        <button type="button" class="ghost" id="aiTest">Test connection</button>
+        <button type="submit" class="primary" id="aiSave">Save</button>
+      </div>
+      <div class="note" id="aiMsg" role="status"></div>
+    </div>
+  </form>
+</dialog>
+
+<div class="offline hidden" id="aiBanner" role="alert" style="background:var(--blocked)">
+  <strong>No AI provider set up.</strong> Open <strong>AI provider</strong> at the top right, choose a provider and model, and save.
+</div>
+
+<main>
+  <section class="card" aria-labelledby="task-h">
+    <h2 id="task-h">Test a module</h2>
+    <form id="form">
+      <label>Panel</label>
+      <div class="panels" id="panels" role="radiogroup" aria-label="Panel"></div>
+
+      <label for="module">Module</label>
+      <input type="text" id="module" placeholder="e.g. Login, Product Catalog, Checkout" autocomplete="off">
+
+      <label for="about">About the module <span class="hint">what it does and how it should behave</span></label>
+      <textarea id="about" placeholder="Shoppers browse products, add them to the cart and check out. The cart badge shows the item count."></textarea>
+
+      <label for="instructions">Workflow to test <span class="hint">steps in plain English</span></label>
+      <textarea id="instructions" required placeholder="Add the first product to the cart.&#10;Open the cart.&#10;Verify the product is listed with its price."></textarea>
+      <div class="examples" id="examples" aria-label="Examples"></div>
+
+      <label for="testData">Test data <span class="hint">optional</span></label>
+      <textarea id="testData" placeholder="Email: qa.tester+001@example.com&#10;Country: India"></textarea>
+
+      <label>Reference documents <span class="hint">optional: the tester reads these and tests against them</span></label>
+      <div class="drop" id="taskDrop" tabindex="0" role="button" aria-label="Add reference documents">
+        <strong>Drop the module's documents here</strong> or click to choose<br>
+        <span style="font-size:12px">Requirement / spec docs: PDF, Word (.docx), TXT, MD, CSV, and PNG/JPG design screenshots</span>
+      </div>
+      <input type="file" id="taskFileInput" multiple accept=".pdf,.docx,.txt,.md,.csv,.json,.html,image/png,image/jpeg,image/webp,image/gif" class="hidden">
+      <ul class="files" id="taskFileList"></ul>
+
+      <details class="more">
+        <summary>Safety options</summary>
+        <label for="allowed">Allow these risky buttons <span class="hint">comma-separated</span></label>
+        <input type="text" id="allowed" placeholder="e.g. Delete, Cancel">
+        <div class="note">Buttons named like delete, remove, pay, purchase, send, cancel or logout are refused unless listed here.</div>
+      </details>
+
+      <div class="actions">
+        <button type="submit" class="primary" id="run">Run test</button>
+        <button type="button" class="secondary hidden" id="stop">Stop</button>
+      </div>
+      <div class="note" id="formMsg" role="status"></div>
+    </form>
+  </section>
+
+  <div class="right">
+    <section class="card" aria-labelledby="live-h">
+      <div class="row">
+        <h2 id="live-h" style="margin:0">Live run</h2>
+        <span class="status-pill st-idle" id="pill">Idle</span>
+      </div>
+      <div class="screen" id="screen"><div class="empty">A Chrome window opens on this computer when a test runs.<br>Screenshots of each step appear here.</div></div>
+      <div class="shot-caption" id="caption"></div>
+    </section>
+
+    <section class="card result hidden" id="result" aria-live="polite"></section>
+
+    <section class="card" aria-labelledby="steps-h">
+      <h2 id="steps-h">Steps</h2>
+      <ul class="timeline" id="timeline"><li><time></time><span class="muted">No run yet.</span></li></ul>
+    </section>
+  </div>
+
+  <section class="card full" aria-labelledby="tasks-h">
+    <div class="row">
+      <h2 id="tasks-h" style="margin:0">Saved tasks</h2>
+      <input type="search" id="taskSearch" placeholder="Search saved tasks…" aria-label="Search saved tasks" style="width:auto;min-width:240px;padding:6px 10px">
+    </div>
+    <p class="note" style="margin:6px 0 12px">Every task that passes is remembered with its data and the steps that worked. Change the data and run it again.</p>
+    <div id="tasks"><p class="muted">Loading…</p></div>
+  </section>
+
+  <section class="card full" aria-labelledby="gen-h">
+    <div class="row">
+      <h2 id="gen-h" style="margin:0">Generate test cases from documents and designs</h2>
+      <div class="row" style="gap:8px;flex:1 1 260px;justify-content:flex-end;min-width:0">
+        <label for="suitePick" class="muted" style="margin:0;font-weight:400">Saved suites</label>
+        <select id="suitePick" style="width:auto;min-width:0;max-width:100%;flex:1 1 220px"><option value="">Open a saved suite…</option></select>
+      </div>
+    </div>
+    <div class="gen">
+      <form id="genForm">
+        <label>Panel</label>
+        <div class="panels" id="genPanels" role="radiogroup" aria-label="Panel for generation"></div>
+
+        <label for="gModule">Module</label>
+        <input type="text" id="gModule" placeholder="e.g. Checkout" autocomplete="off" required>
+
+        <label for="gAbout">About the module <span class="hint">optional if documents explain it</span></label>
+        <textarea id="gAbout" style="min-height:70px" placeholder="Who uses it, the main workflow, key rules and limits."></textarea>
+
+        <label>Documents and design screenshots</label>
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add files">
+          <strong>Drop files here</strong> or click to choose<br>
+          <span style="font-size:12px">PDF, Word (.docx), TXT, MD, CSV, and PNG/JPG/WEBP screenshots</span>
+        </div>
+        <input type="file" id="fileInput" multiple accept=".pdf,.docx,.txt,.md,.csv,.json,.html,image/png,image/jpeg,image/webp,image/gif" class="hidden">
+        <ul class="files" id="fileList"></ul>
+
+        <label class="check"><input type="checkbox" id="gExplore" checked> Also look at the live app (logs in and reads the module's pages)</label>
+        <label for="gStart">Module start page <span class="hint">path, optional</span></label>
+        <input type="text" id="gStart" placeholder="/checkout" autocomplete="off">
+
+        <div class="actions">
+          <button type="submit" class="primary" id="genBtn">Generate test cases</button>
+          <button type="button" class="secondary hidden" id="genStop">Stop</button>
+        </div>
+        <div class="note" id="genMsg" role="status"></div>
+        <ul class="progress" id="genProgress"></ul>
+      </form>
+
+      <div id="suiteView">
+        <p class="muted">Generated test cases appear here. You choose which ones to run.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card full" aria-labelledby="bugs-h">
+    <div class="row">
+      <h2 id="bugs-h" style="margin:0">Bugs found</h2>
+      <div class="counts" id="counts"></div>
+    </div>
+    <div class="filters">
+      <input type="search" id="bugSearch" placeholder="Search bugs, modules, steps…" aria-label="Search bugs">
+      <select id="bugSeverity" aria-label="Severity"><option value="">All severities</option><option>critical</option><option>major</option><option>minor</option><option>trivial</option></select>
+      <select id="bugPanel" aria-label="Panel"><option value="">All panels</option><option>admin</option><option>buyer</option><option>supplier</option></select>
+      <select id="bugModule" aria-label="Module"><option value="">All modules</option></select>
+    </div>
+    <div id="bugs"><p class="muted">Loading…</p></div>
+    <p class="note">Bugs are reported by an AI tester. Confirm each one before filing it.</p>
+  </section>
+
+  <section class="card full" aria-labelledby="hist-h">
+    <h2 id="hist-h">Previous runs</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>When</th><th>Panel</th><th>Module / workflow</th><th>Result</th><th>Bugs</th><th></th></tr></thead>
+      <tbody id="history"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+    </table></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+// ---------------- Server connection ----------------
+const OFFLINE_MSG = "QA Agent isn't running. Double-click \"QA Agent\" on your desktop, then try again.";
+function setOffline(off) {
+  $("offline").classList.toggle("hidden", !off);
+}
+/** fetch() for this server: a network failure becomes a plain message and shows the offline banner. */
+async function serverFetch(url, opts) {
+  try {
+    const res = await window.fetch(url, opts);
+    setOffline(false);
+    if (res.status === 401) {
+      location.href = "/login";
+      throw new Error("Please sign in again.");
+    }
+    return res;
+  } catch {
+    setOffline(true);
+    throw new Error(OFFLINE_MSG);
+  }
+}
+async function checkServer() {
+  try {
+    await window.fetch("/api/health", { cache: "no-store" });
+    if (!$("offline").classList.contains("hidden")) {
+      setOffline(false);
+      loadPanels().catch(() => {});
+      loadHistory();
+      loadBugs();
+      loadSuites();
+    }
+  } catch {
+    setOffline(true);
+  }
+}
+setInterval(checkServer, 8000);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const when = (iso) => new Date(iso).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+const fileUrl = (rel) => "/reports/" + rel.split(/[\\/]/).map(encodeURIComponent).join("/");
+
+const EXAMPLES = [
+  { panel: "buyer", module: "Cart", about: "Shoppers add products to the cart. The cart badge shows the number of items; the cart page lists each item with its price.", text: "Add the first two products to the cart.\nVerify the cart badge shows 2.\nOpen the cart and verify both products are listed with their prices." },
+  { panel: "buyer", module: "Login", about: "Users sign in with username and password. Wrong credentials show an error message and keep the user on the login page.", text: "Log out.\nTry to log in with username \"wrong_user\" and password \"wrong_pass\".\nVerify an error message is shown and you stay on the login page." },
+  { panel: "admin", module: "Product Search", about: "The product list can be searched by name; only matching products are shown.", text: "Open the product list.\nSearch for a product name you can see on the page.\nVerify only matching products are listed." },
+];
+
+// Unsent form is remembered in this browser only.
+const DRAFT = "qa-agent-draft-v2";
+const FIELDS = ["module", "about", "instructions", "testData", "allowed"];
+function saveDraft() {
+  try { localStorage.setItem(DRAFT, JSON.stringify({ panel: selectedPanel(), ...Object.fromEntries(FIELDS.map((f) => [f, $(f).value])) })); } catch {}
+}
+function loadDraft() {
+  try { return JSON.parse(localStorage.getItem(DRAFT) || "null"); } catch { return null; }
+}
+const selectedPanel = () => document.querySelector("input[name=panel]:checked")?.value;
+
+let source = null;
+let allBugs = [];
+let browserVisible = true;
+
+async function loadPanels() {
+  const data = await (await serverFetch("/api/panels")).json();
+  const ai = data.ai || { model: data.model, ready: true };
+  $("meta").innerHTML = `AI: ${esc(ai.model || "not set up")}<br>${data.server ? "Runs on the server" : "Runs on this computer"}`;
+  $("aiBanner").classList.toggle("hidden", ai.ready !== false);
+  browserVisible = data.browserVisible !== false;
+  const empty = $("screen").querySelector(".empty");
+  if (empty && !data.active) empty.innerHTML = browserVisible
+    ? "A Chrome window opens on this computer when a test runs.<br>Screenshots of each step appear here."
+    : "The test browser runs hidden on the server.<br>Screenshots of each step appear here.";
+  const draft = loadDraft();
+  $("panels").innerHTML = data.panels.map((p) => {
+    const ready = Boolean(p.baseUrl && p.hasLogin);
+    const why = !p.baseUrl ? `Not set up (${p.panelFile})` : !p.hasLogin ? `No login (${p.panelFile})` : p.baseUrl.replace(/^https?:\/\//, "");
+    return `<label class="panel-opt"><input type="radio" name="panel" value="${esc(p.panel)}" ${ready ? "" : "disabled"}>
+      <span><i class="dot ${ready ? "" : "off"}"></i>${esc(p.panel)}<small title="${esc(why)}">${esc(why)}</small></span></label>`;
+  }).join("");
+  const want = draft?.panel && document.querySelector(`input[name=panel][value="${draft.panel}"]:not(:disabled)`);
+  (want || document.querySelector("input[name=panel]:not(:disabled)"))?.click();
+  if (draft) for (const f of FIELDS) $(f).value = draft[f] || "";
+  renderGenPanels(data.panels);
+  if (data.active) data.activeKind === "generate" ? genWatch(data.active) : watch(data.active, true);
+}
+
+function renderExamples() {
+  $("examples").innerHTML = EXAMPLES.map((e, i) => `<button type="button" class="chip" data-i="${i}">Example: ${esc(e.module)}</button>`).join("");
+  $("examples").addEventListener("click", (ev) => {
+    const b = ev.target.closest(".chip");
+    if (!b) return;
+    const ex = EXAMPLES[Number(b.dataset.i)];
+    const radio = document.querySelector(`input[name=panel][value="${ex.panel}"]`);
+    if (radio && !radio.disabled) radio.click();
+    $("module").value = ex.module;
+    $("about").value = ex.about;
+    $("instructions").value = ex.text;
+    saveDraft();
+  });
+}
+
+function setRunning(running) {
+  $("run").disabled = running;
+  $("stop").classList.toggle("hidden", !running);
+  if (running) setPill("running");
+}
+function setPill(state) {
+  $("pill").className = `status-pill st-${state}`;
+  $("pill").innerHTML = state === "running" ? `<span class="spinner"></span>Running` : esc(state);
+}
+
+function addStep(e) {
+  const tl = $("timeline");
+  if (tl.dataset.fresh !== "1") { tl.innerHTML = ""; tl.dataset.fresh = "1"; }
+  let html;
+  if (e.type === "status") html = `<span class="k-status">${esc(e.text)}</span>`;
+  else if (e.type === "model") html = `<span class="k-model">${esc(e.text)}</span>`;
+  else if (e.type === "action") html = `<code>${esc(e.tool)}</code> ${esc(e.detail)}${e.ok ? "" : ` <span class="k-err">→ ${e.refused ? "refused: " : ""}${esc(e.error)}</span>`}`;
+  else if (e.type === "case") html = `<span class="k-status">Case ${e.index}/${e.total} · ${esc(e.id)}: ${esc(e.title)}</span>`;
+  else if (e.type === "caseResult") {
+    html = `<span class="k-status">${esc(e.id)} → <span class="st-${esc(e.status)}">${esc(e.status.toUpperCase())}</span>${e.bugs ? ` · ${e.bugs} bug(s)` : ""}</span>`;
+    markCase(e.id, e.status);
+  }
+  else return;
+  const li = document.createElement("li");
+  li.innerHTML = `<time>${time(e.at)}</time><span>${html}</span>`;
+  tl.appendChild(li);
+  tl.scrollTop = tl.scrollHeight;
+}
+
+function showShot(e) {
+  $("screen").innerHTML = `<a href="${fileUrl(e.file)}" target="_blank" rel="noopener"><img src="${fileUrl(e.file)}" alt="${esc(e.label)}"></a>`;
+  $("caption").textContent = `${e.label} · ${time(e.at)}`;
+}
+
+function showResult(e) {
+  setPill(e.status);
+  const n = e.discrepancies.length;
+  $("result").innerHTML = `<div class="row"><h2 style="margin:0">Result</h2><span class="status-pill st-${esc(e.status)}">${esc(e.status)}</span></div>
+    <p>${esc(e.actual)}</p>
+    <p>${n ? `<strong>${n} bug${n > 1 ? "s" : ""} found</strong>, listed in <a href="#bugs-h">Bugs found</a> below.` : `<span class="muted">No bugs found.</span>`}
+    · <a href="${fileUrl(e.report)}" target="_blank" rel="noopener">Full report</a>
+    · <a href="${fileUrl(e.report.replace(/report\.html$/, "activity.log"))}" target="_blank" rel="noopener">Activity log</a></p>
+    <div class="share-row">${shareButtons(e.report.split(/[\\/]/)[0])}</div>
+    <p class="note">Send the PDF or the single HTML file to anyone: screenshots are inside, no QA Agent needed to open it.</p>`;
+  $("result").classList.remove("hidden");
+}
+
+/** Download links for the copies of a report meant for other people. */
+function shareButtons(dir) {
+  const base = `/api/reports/${encodeURIComponent(dir)}/download`;
+  return `<a class="dl" href="${base}?as=pdf" title="Download a PDF to send to your team">⬇ PDF</a>
+    <a class="dl" href="${base}?as=html" title="One HTML file with every screenshot inside; opens in any browser">⬇ HTML</a>`;
+}
+
+function watch(id, resumed = false) {
+  source?.close();
+  $("timeline").dataset.fresh = "0";
+  $("result").classList.add("hidden");
+  if (!resumed) $("screen").innerHTML = `<div class="empty">${browserVisible ? "Opening Chrome and logging in…" : "Starting the browser and logging in…"}</div>`;
+  setRunning(true);
+  $("stop").dataset.id = id;
+  source = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
+  source.onmessage = (m) => {
+    const e = JSON.parse(m.data);
+    if (e.type === "shot") showShot(e);
+    else if (e.type === "result") { showResult(e); loadBugs(); }
+    else addStep(e);
+  };
+  source.addEventListener("end", () => {
+    source.close();
+    setRunning(false);
+    if ($("pill").textContent.toLowerCase().includes("running")) setPill("blocked");
+    loadHistory();
+    loadBugs();
+    loadTasks();
+  });
+}
+
+function renderBugs() {
+  const q = $("bugSearch").value.trim().toLowerCase();
+  const sev = $("bugSeverity").value, panel = $("bugPanel").value, mod = $("bugModule").value;
+  const list = allBugs.filter((b) =>
+    (!sev || b.severity === sev) && (!panel || b.panel === panel) && (!mod || b.module === mod) &&
+    (!q || [b.title, b.module, b.step, b.expected, b.actual, b.test].join(" ").toLowerCase().includes(q)));
+  const counts = ["critical", "major", "minor", "trivial"].map((s) => [s, allBugs.filter((b) => b.severity === s).length]);
+  $("counts").innerHTML = counts.map(([s, n]) => `<span class="count"><b class="sev-${s}">${n}</b>${s}</span>`).join("");
+  $("bugs").innerHTML = list.length ? list.map((b) => `
+    <details class="bug">
+      <summary>
+        <span class="sev sev-${esc(b.severity)}">${esc(b.severity)}</span>
+        <span><span class="t">${esc(b.title)}</span><br><span class="sub">${esc(b.module)} · ${esc(b.panel)} panel · ${esc(b.kind)}</span></span>
+        <span class="sub">${esc(when(b.foundAt))}</span>
+      </summary>
+      <div class="body">
+        <dl>
+          <dt>Step</dt><dd>${esc(b.step)}</dd>
+          <dt>Expected</dt><dd>${esc(b.expected)}</dd>
+          <dt>Actual</dt><dd>${esc(b.actual)}</dd>
+          <dt>Test</dt><dd>${esc(b.test)}</dd>
+          <dt>Report</dt><dd><a href="${fileUrl(b.report)}" target="_blank" rel="noopener">Open full report</a></dd>
+        </dl>
+        <div class="ev">${b.evidence ? `<a href="${fileUrl(b.evidence)}" target="_blank" rel="noopener"><img src="${fileUrl(b.evidence)}" alt="Evidence screenshot" loading="lazy"></a>` : `<span class="muted">No screenshot attached.</span>`}</div>
+      </div>
+    </details>`).join("")
+    : `<p class="muted">${allBugs.length ? "No bugs match these filters." : "No bugs found yet. Run a test and any bugs will be listed here."}</p>`;
+}
+
+async function loadBugs() {
+  try {
+    allBugs = await (await serverFetch("/api/bugs")).json();
+    const modules = [...new Set(allBugs.map((b) => b.module))].sort();
+    const current = $("bugModule").value;
+    $("bugModule").innerHTML = `<option value="">All modules</option>` + modules.map((m) => `<option ${m === current ? "selected" : ""}>${esc(m)}</option>`).join("");
+    renderBugs();
+  } catch {
+    $("bugs").innerHTML = `<p class="muted">Could not load bugs.</p>`;
+  }
+}
+
+async function loadHistory() {
+  try {
+    const rows = await (await serverFetch("/api/history")).json();
+    $("history").innerHTML = rows.length
+      ? rows.map((r) => `<tr><td class="muted">${esc(when(r.startedAt))}</td><td>${esc(r.panel)}</td><td>${esc(r.title)}${r.documents ? ` <span class="muted" title="Reference documents used">· ${r.documents} doc(s)</span>` : ""}</td>
+          <td><span class="status-pill st-${esc(String(r.status).split(" ")[0])}">${esc(r.status)}</span></td><td>${esc(r.discrepancies)}</td>
+          <td class="nowrap"><a href="${fileUrl(r.report)}" target="_blank" rel="noopener">Report</a>${r.log ? ` · <a href="${fileUrl(r.log)}" target="_blank" rel="noopener">Log</a>` : ""}
+            · <a href="/api/reports/${encodeURIComponent(r.id)}/download?as=pdf" title="Download PDF to share">PDF</a>
+            · <a href="/api/reports/${encodeURIComponent(r.id)}/download?as=html" title="Download single-file HTML to share">HTML</a></td></tr>`).join("")
+      : `<tr><td colspan="6" class="muted">No runs yet.</td></tr>`;
+  } catch {
+    $("history").innerHTML = `<tr><td colspan="6" class="muted">Could not load history.</td></tr>`;
+  }
+}
+
+$("form").addEventListener("input", saveDraft);
+$("form").addEventListener("change", saveDraft);
+$("form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  $("formMsg").textContent = "";
+  $("formMsg").classList.remove("err-msg");
+  const body = {
+    panel: selectedPanel(), module: $("module").value, about: $("about").value,
+    instructions: $("instructions").value, testData: $("testData").value, allowedActions: $("allowed").value,
+    files: taskUploads.map(({ name, type, data }) => ({ name, type, data })),
+  };
+  if (!body.panel) { $("formMsg").textContent = "Pick a panel that is set up."; $("formMsg").classList.add("err-msg"); return; }
+  $("run").disabled = true;
+  try {
+    const res = await serverFetch("/api/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    watch(data.id);
+  } catch (e) {
+    $("formMsg").textContent = e.message;
+    $("formMsg").classList.add("err-msg");
+    $("run").disabled = false;
+  }
+});
+$("stop").addEventListener("click", async () => {
+  const id = $("stop").dataset.id;
+  if (id) await serverFetch(`/api/runs/${encodeURIComponent(id)}/stop`, { method: "POST" });
+});
+for (const id of ["bugSearch", "bugSeverity", "bugPanel", "bugModule"]) $(id).addEventListener("input", renderBugs);
+
+// ---------------- Settings ----------------
+let settings = [];
+let settingsPanel = "admin";
+
+function fillSettings() {
+  const s = settings.find((x) => x.panel === settingsPanel) || {};
+  $("settingsTabs").innerHTML = settings.map((x) =>
+    `<button type="button" class="tab" role="tab" aria-selected="${x.panel === settingsPanel}" data-p="${esc(x.panel)}">${esc(x.panel)}</button>`).join("");
+  $("sBaseUrl").value = s.baseUrl || "";
+  $("sLoginPath").value = s.loginPath || "/auth/login";
+  $("sHosts").value = s.allowedHosts && s.allowedHosts !== "localhost,127.0.0.1" ? s.allowedHosts : "";
+  $("sUser").value = s.username || "";
+  $("sPass").value = "";
+  $("sPassHint").textContent = s.hasPassword ? "saved; leave blank to keep it" : "not set yet";
+  $("settingsMsg").textContent = "";
+}
+async function openSettings(panel) {
+  try {
+    settings = await (await serverFetch("/api/settings")).json();
+  } catch (e) {
+    $("meta").textContent = e.message;
+    return;
+  }
+  settingsPanel = panel || selectedPanel() || "admin";
+  fillSettings();
+  $("settings").showModal();
+}
+$("openSettings").addEventListener("click", () => openSettings());
+$("closeSettings").addEventListener("click", () => $("settings").close());
+$("settingsTabs").addEventListener("click", (ev) => {
+  const b = ev.target.closest(".tab");
+  if (!b) return;
+  settingsPanel = b.dataset.p;
+  fillSettings();
+});
+$("settingsForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  $("settingsMsg").classList.remove("err-msg");
+  $("settingsMsg").textContent = "Saving…";
+  const body = { baseUrl: $("sBaseUrl").value, loginPath: $("sLoginPath").value, username: $("sUser").value, password: $("sPass").value, allowedHosts: $("sHosts").value };
+  try {
+    const res = await serverFetch(`/api/settings/${encodeURIComponent(settingsPanel)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    settings = settings.map((x) => (x.panel === settingsPanel ? data : x));
+    fillSettings();
+    $("settingsMsg").textContent = `Saved the ${settingsPanel} panel (${data.baseUrl}).`;
+    loadPanels();
+  } catch (e) {
+    $("settingsMsg").textContent = e.message;
+    $("settingsMsg").classList.add("err-msg");
+  }
+});
+
+// ---------------- AI provider ----------------
+const AI_PRESETS = {
+  anthropic: { provider: "anthropic", url: "", max: 64000, note: "Key from console.anthropic.com > API Keys." },
+  openai: { provider: "openai", url: "https://api.openai.com/v1", max: 16000, note: "Key from platform.openai.com > API keys." },
+  gemini: { provider: "openai", url: "https://generativelanguage.googleapis.com/v1beta/openai", max: 8192, note: "Free key from aistudio.google.com > Get API key. Gemini models support tools and images." },
+  groq: { provider: "openai", url: "https://api.groq.com/openai/v1", max: 8192, note: "Free key from console.groq.com > API Keys. Very fast; choose a model that supports tool use." },
+  openrouter: { provider: "openai", url: "https://openrouter.ai/api/v1", max: 8192, note: "Key from openrouter.ai > Keys. Model names ending in \":free\" cost nothing (with rate limits)." },
+  mistral: { provider: "openai", url: "https://api.mistral.ai/v1", max: 8192, note: "Key from console.mistral.ai > API keys." },
+  deepseek: { provider: "openai", url: "https://api.deepseek.com/v1", max: 8192, note: "Key from platform.deepseek.com > API keys. Text only: switch off \"Model can see images\"." },
+  ollama: { provider: "openai", url: "http://localhost:11434/v1", max: 8192, note: "No key needed. Install Ollama, run e.g. \"ollama pull qwen2.5\" on the same machine. When QA Agent runs in Docker use http://host.docker.internal:11434/v1." },
+  lmstudio: { provider: "openai", url: "http://localhost:1234/v1", max: 8192, note: "No key needed. Start LM Studio's local server with a model loaded." },
+  custom: { provider: "openai", url: "", max: 8192, note: "Any service with an OpenAI-compatible /chat/completions API (Together, Fireworks, vLLM, Azure-compatible gateways…)." },
+};
+let aiSaved = null;
+
+function presetFor(s) {
+  if (s.provider === "anthropic") return "anthropic";
+  const hit = Object.entries(AI_PRESETS).find(([k, p]) => k !== "custom" && p.url && s.baseUrl && s.baseUrl.replace(/\/+$/, "") === p.url);
+  return hit ? hit[0] : "custom";
+}
+function applyPreset(key, keepUrl) {
+  const p = AI_PRESETS[key];
+  $("aiUrlRow").classList.toggle("hidden", p.provider === "anthropic");
+  if (!keepUrl) {
+    $("aiBaseUrl").value = p.url;
+    $("aiMaxTokens").value = p.max;
+    $("aiModel").value = "";
+    $("aiModels").innerHTML = "";
+  }
+  $("aiPresetNote").textContent = p.note;
+  const same = aiSaved && aiSaved.hasKey && presetFor(aiSaved) === key && (p.provider === "anthropic" || aiSaved.baseUrl === $("aiBaseUrl").value.replace(/\/+$/, ""));
+  $("aiKeyHint").textContent = same ? "saved; leave blank to keep it" : key === "ollama" || key === "lmstudio" ? "not needed" : "required";
+}
+function aiBody() {
+  const key = $("aiPreset").value;
+  return {
+    provider: AI_PRESETS[key].provider,
+    baseUrl: $("aiBaseUrl").value.trim(),
+    apiKey: $("aiKey").value.trim(),
+    model: $("aiModel").value.trim(),
+    vision: $("aiVision").checked,
+    maxOutputTokens: Number($("aiMaxTokens").value) || AI_PRESETS[key].max,
+  };
+}
+function aiMsg(text, err) {
+  $("aiMsg").textContent = text;
+  $("aiMsg").classList.toggle("err-msg", Boolean(err));
+}
+async function aiPost(path, body) {
+  const res = await serverFetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+$("openAi").addEventListener("click", async () => {
+  try {
+    aiSaved = await (await serverFetch("/api/settings/ai")).json();
+  } catch (e) { $("meta").textContent = e.message; return; }
+  const key = presetFor(aiSaved);
+  $("aiPreset").value = key;
+  $("aiBaseUrl").value = aiSaved.baseUrl || AI_PRESETS[key].url;
+  $("aiModel").value = aiSaved.model || "";
+  $("aiVision").checked = aiSaved.vision !== false;
+  $("aiMaxTokens").value = aiSaved.maxOutputTokens || AI_PRESETS[key].max;
+  $("aiKey").value = "";
+  applyPreset(key, true);
+  aiMsg("");
+  $("aiDlg").showModal();
+});
+$("closeAi").addEventListener("click", () => $("aiDlg").close());
+$("aiPreset").addEventListener("change", () => { applyPreset($("aiPreset").value, false); aiMsg(""); });
+$("aiLoadModels").addEventListener("click", async () => {
+  aiMsg("Loading models…");
+  try {
+    const { models } = await aiPost("/api/settings/ai/models", aiBody());
+    $("aiModels").innerHTML = models.map((m) => `<option value="${esc(m)}">`).join("");
+    aiMsg(models.length ? `${models.length} models found. Click the Model box to pick one.` : "The provider returned no models; type the model name.");
+    $("aiModel").focus();
+  } catch (e) { aiMsg(e.message, true); }
+});
+$("aiTest").addEventListener("click", async () => {
+  aiMsg("Testing… (sends one tiny request)");
+  try {
+    const r = await aiPost("/api/settings/ai/test", aiBody());
+    aiMsg(r.message, !r.toolCalling);
+  } catch (e) { aiMsg(e.message, true); }
+});
+$("aiForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  aiMsg("Saving…");
+  try {
+    aiSaved = await aiPost("/api/settings/ai", aiBody());
+    $("aiKey").value = "";
+    applyPreset($("aiPreset").value, true);
+    aiMsg(`Saved. QA Agent now uses ${aiSaved.model}.`);
+    loadPanels();
+  } catch (e) { aiMsg(e.message, true); }
+});
+
+// ---------------- Test-case generation ----------------
+let uploads = [];
+let currentSuite = null;
+let genSource = null;
+const MAX_IMAGE = 5 * 1024 * 1024;
+
+function renderGenPanels(panels) {
+  const keep = document.querySelector("input[name=genPanel]:checked")?.value || selectedPanel();
+  $("genPanels").innerHTML = panels.map((p) => {
+    const ready = Boolean(p.baseUrl && p.hasLogin);
+    return `<label class="panel-opt"><input type="radio" name="genPanel" value="${esc(p.panel)}">
+      <span><i class="dot ${ready ? "" : "off"}"></i>${esc(p.panel)}<small>${ready ? "ready to run" : "set up in Settings to run"}</small></span></label>`;
+  }).join("");
+  const pick = keep && document.querySelector(`input[name=genPanel][value="${keep}"]`);
+  (pick || document.querySelector("input[name=genPanel]"))?.click();
+}
+const genPanel = () => document.querySelector("input[name=genPanel]:checked")?.value;
+
+function renderFiles() {
+  $("fileList").innerHTML = uploads.map((u, i) => {
+    const thumb = u.type.startsWith("image/") ? `<img src="data:${esc(u.type)};base64,${u.data}" alt="">` : `<span class="doc-ico">${esc((u.name.split(".").pop() || "DOC").toUpperCase().slice(0, 4))}</span>`;
+    return `<li>${thumb}<span class="name" title="${esc(u.name)}">${esc(u.name)} <span class="muted">· ${(u.size / 1024).toFixed(0)} KB</span></span>
+      <button type="button" data-i="${i}" aria-label="Remove ${esc(u.name)}">×</button></li>`;
+  }).join("");
+}
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] || "");
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+async function addFiles(list) {
+  $("genMsg").classList.remove("err-msg");
+  $("genMsg").textContent = "";
+  for (const f of list) {
+    if (f.type.startsWith("image/") && f.size > MAX_IMAGE) {
+      $("genMsg").textContent = `${f.name} is over 5 MB; resize or crop it.`;
+      $("genMsg").classList.add("err-msg");
+      continue;
+    }
+    uploads.push({ name: f.name, type: f.type || "application/octet-stream", size: f.size, data: await readFile(f) });
+  }
+  renderFiles();
+}
+$("drop").addEventListener("click", () => $("fileInput").click());
+$("drop").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("fileInput").click(); } });
+$("fileInput").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
+$("drop").addEventListener("dragover", (e) => { e.preventDefault(); $("drop").classList.add("over"); });
+$("drop").addEventListener("dragleave", () => $("drop").classList.remove("over"));
+$("drop").addEventListener("drop", (e) => { e.preventDefault(); $("drop").classList.remove("over"); addFiles([...e.dataTransfer.files]); });
+$("fileList").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-i]");
+  if (!b) return;
+  uploads.splice(Number(b.dataset.i), 1);
+  renderFiles();
+});
+// Paste a screenshot straight from the clipboard (into whichever form has focus).
+document.addEventListener("paste", (e) => {
+  const inTask = $("form").contains(document.activeElement);
+  if (!inTask && !$("genForm").contains(document.activeElement) && document.activeElement !== document.body) return;
+  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+  if (!files.length) return;
+  const named = files.map((f, i) => new File([f], f.name && f.name !== "image.png" ? f.name : `pasted-${Date.now()}-${i}.png`, { type: f.type }));
+  inTask ? addTaskFiles(named) : addFiles(named);
+});
+
+// ---------------- Reference documents for a live test ----------------
+let taskUploads = [];
+const MAX_TASK_TOTAL = 30 * 1024 * 1024;
+
+function renderTaskFiles() {
+  $("taskFileList").innerHTML = taskUploads.map((u, i) => {
+    const thumb = u.type.startsWith("image/") ? `<img src="data:${esc(u.type)};base64,${u.data}" alt="">` : `<span class="doc-ico">${esc((u.name.split(".").pop() || "DOC").toUpperCase().slice(0, 4))}</span>`;
+    return `<li>${thumb}<span class="name" title="${esc(u.name)}">${esc(u.name)} <span class="muted">· ${(u.size / 1024).toFixed(0)} KB</span></span>
+      <button type="button" data-i="${i}" aria-label="Remove ${esc(u.name)}">×</button></li>`;
+  }).join("");
+}
+async function addTaskFiles(list) {
+  $("formMsg").classList.remove("err-msg");
+  $("formMsg").textContent = "";
+  for (const f of list) {
+    const total = taskUploads.reduce((n, u) => n + u.size, 0) + f.size;
+    if ((f.type.startsWith("image/") && f.size > MAX_IMAGE) || total > MAX_TASK_TOTAL) {
+      $("formMsg").textContent = f.type.startsWith("image/") && f.size > MAX_IMAGE ? `${f.name} is over 5 MB; resize or crop it.` : `${f.name} not added: documents are limited to 30 MB in total.`;
+      $("formMsg").classList.add("err-msg");
+      continue;
+    }
+    if (taskUploads.some((u) => u.name === f.name)) continue;
+    taskUploads.push({ name: f.name, type: f.type || "application/octet-stream", size: f.size, data: await readFile(f) });
+  }
+  renderTaskFiles();
+}
+$("taskDrop").addEventListener("click", () => $("taskFileInput").click());
+$("taskDrop").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("taskFileInput").click(); } });
+$("taskFileInput").addEventListener("change", (e) => { addTaskFiles([...e.target.files]); e.target.value = ""; });
+$("taskDrop").addEventListener("dragover", (e) => { e.preventDefault(); $("taskDrop").classList.add("over"); });
+$("taskDrop").addEventListener("dragleave", () => $("taskDrop").classList.remove("over"));
+$("taskDrop").addEventListener("drop", (e) => { e.preventDefault(); $("taskDrop").classList.remove("over"); addTaskFiles([...e.dataTransfer.files]); });
+$("taskFileList").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-i]");
+  if (!b) return;
+  taskUploads.splice(Number(b.dataset.i), 1);
+  renderTaskFiles();
+});
+
+$("genForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  $("genMsg").classList.remove("err-msg");
+  $("genMsg").textContent = "";
+  const body = {
+    panel: genPanel(), module: $("gModule").value, about: $("gAbout").value,
+    files: uploads.map(({ name, type, data }) => ({ name, type, data })),
+    exploreLive: $("gExplore").checked, startPath: $("gStart").value,
+  };
+  $("genBtn").disabled = true;
+  try {
+    const res = await serverFetch("/api/suites/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    genWatch(data.id);
+  } catch (e) {
+    $("genMsg").textContent = e.message;
+    $("genMsg").classList.add("err-msg");
+    $("genBtn").disabled = false;
+  }
+});
+$("genStop").addEventListener("click", async () => {
+  const id = $("genStop").dataset.id;
+  if (id) await serverFetch(`/api/runs/${encodeURIComponent(id)}/stop`, { method: "POST" });
+});
+
+function genWatch(id) {
+  genSource?.close();
+  $("genBtn").disabled = true;
+  $("genStop").classList.remove("hidden");
+  $("genStop").dataset.id = id;
+  $("genProgress").innerHTML = "";
+  genSource = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
+  genSource.onmessage = (m) => {
+    const e = JSON.parse(m.data);
+    if (e.type === "status") {
+      const li = document.createElement("li");
+      li.textContent = `${time(e.at)} · ${e.text}`;
+      $("genProgress").appendChild(li);
+    } else if (e.type === "suite") {
+      openSuite(e.id);
+      loadSuites(e.id);
+    }
+  };
+  genSource.addEventListener("end", () => {
+    genSource.close();
+    $("genBtn").disabled = false;
+    $("genStop").classList.add("hidden");
+  });
+}
+
+async function loadSuites(selectId) {
+  try {
+    const list = await (await serverFetch("/api/suites")).json();
+    $("suitePick").innerHTML = `<option value="">Open a saved suite…</option>` + list.map((s) =>
+      `<option value="${esc(s.id)}" ${s.id === selectId ? "selected" : ""}>${esc(s.module)} · ${esc(s.panel)} · ${s.cases} cases · ${esc(when(s.createdAt))}</option>`).join("");
+  } catch {}
+}
+$("suitePick").addEventListener("change", () => { if ($("suitePick").value) openSuite($("suitePick").value); });
+
+async function openSuite(id) {
+  const res = await serverFetch(`/api/suites/${encodeURIComponent(id)}`);
+  if (!res.ok) return;
+  currentSuite = await res.json();
+  renderSuite();
+}
+
+const CASE_TYPES = ["positive", "negative", "boundary", "edge", "validation", "ui", "permission", "exploratory"];
+function renderSuite() {
+  const s = currentSuite;
+  const byType = CASE_TYPES.map((t) => [t, s.cases.filter((c) => c.type === t).length]).filter(([, n]) => n);
+  const images = s.files.filter((f) => f.kind === "image");
+  const fileUrlS = (f) => `/api/suites/${encodeURIComponent(s.id)}/files/${encodeURIComponent(f.stored)}`;
+  $("suiteView").innerHTML = `
+    <div class="row"><h3 style="margin:0;font-size:16px">${esc(s.module)} <span class="muted" style="font-weight:400;font-size:13px">· ${esc(s.panel)} panel · ${s.cases.length} cases</span></h3>
+      <span class="share-row"><a class="dl" href="/api/suites/${encodeURIComponent(s.id)}/xlsx" title="Editable Excel workbook: Summary + one sheet per section, with Actual Result and Pass/Fail columns. Upload to Google Drive to open in Google Sheets.">⬇ Excel (.xlsx)</a>
+      <a href="/api/suites/${encodeURIComponent(s.id)}/csv" style="align-self:center;font-size:12px">CSV</a></span></div>
+    <p>${esc(s.summary)}</p>
+    ${s.files.length ? `<p class="muted" style="margin:4px 0">From: ${s.files.map((f) => esc(f.name)).join(", ")}</p>` : ""}
+    ${images.length ? `<div class="design-thumbs">${images.map((f) => `<a href="${fileUrlS(f)}" target="_blank" rel="noopener"><img src="${fileUrlS(f)}" alt="${esc(f.name)}"></a>`).join("")}</div>` : ""}
+    ${s.gaps.length ? `<details style="margin-top:10px"><summary><strong>${s.gaps.length} open question(s) in the documents</strong></summary><ul class="gaps">${s.gaps.map((g) => `<li>${esc(g)}</li>`).join("")}</ul></details>` : ""}
+    <div class="counts" style="margin-top:10px">${byType.map(([t, n]) => `<span class="count"><b>${n}</b>${t}</span>`).join("")}</div>
+    <div class="suite-bar">
+      <select id="caseType" aria-label="Filter by type"><option value="">All types</option>${byType.map(([t]) => `<option>${t}</option>`).join("")}</select>
+      <select id="casePri" aria-label="Filter by priority"><option value="">All priorities</option><option>high</option><option>medium</option><option>low</option></select>
+      <button type="button" class="ghost small" id="selShown">Select shown</button>
+      <button type="button" class="ghost small" id="selNone">Clear</button>
+      <span class="muted" id="selCount"></span>
+      <button type="button" class="primary" id="runSel" style="flex:0 0 auto">Run selected</button>
+    </div>
+    <div id="caseList"></div>
+    <div class="note" id="runSelMsg" role="status"></div>`;
+  renderCases();
+  $("caseType").addEventListener("input", renderCases);
+  $("casePri").addEventListener("input", renderCases);
+  $("selShown").addEventListener("click", () => { document.querySelectorAll("#caseList input[type=checkbox]").forEach((c) => (c.checked = true)); updateSel(); });
+  $("selNone").addEventListener("click", () => { document.querySelectorAll("#caseList input[type=checkbox]").forEach((c) => (c.checked = false)); updateSel(); });
+  $("runSel").addEventListener("click", runSelected);
+}
+
+const selected = new Set();
+function renderCases() {
+  const t = $("caseType").value, p = $("casePri").value;
+  const list = currentSuite.cases.filter((c) => (!t || c.type === t) && (!p || c.priority === p));
+  $("caseList").innerHTML = list.map((c) => `
+    <details class="case" data-id="${esc(c.id)}">
+      <summary>
+        <input type="checkbox" value="${esc(c.id)}" ${selected.has(c.id) ? "checked" : ""} aria-label="Select ${esc(c.id)}">
+        <span class="muted">${esc(c.id)}</span>
+        <span class="hide-sm"><span class="type-tag">${esc(c.type)}</span></span>
+        <span>${esc(c.title)}</span>
+        <span class="hide-sm"><span class="case-status" id="cs-${esc(c.id)}"></span> <span class="muted" style="font-size:12px">${esc(c.priority)}</span></span>
+      </summary>
+      <div class="cbody">
+        ${c.section ? `<div><span class="muted">Section:</span> ${esc(c.section)}</div>` : ""}
+        ${c.preconditions ? `<div><span class="muted">Preconditions:</span> ${esc(c.preconditions)}</div>` : ""}
+        <ol>${c.steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ol>
+        ${c.testData ? `<div><span class="muted">Test data:</span> ${esc(c.testData)}</div>` : ""}
+        <div><span class="muted">Expected:</span> ${esc(c.expected)}</div>
+        <div class="muted" style="font-size:12px;margin-top:4px">Source: ${esc(c.source)}</div>
+      </div>
+    </details>`).join("") || `<p class="muted">No cases match.</p>`;
+  $("caseList").querySelectorAll("input[type=checkbox]").forEach((cb) => {
+    cb.addEventListener("click", (e) => e.stopPropagation());
+    cb.addEventListener("change", updateSel);
+  });
+  updateSel();
+}
+function updateSel() {
+  document.querySelectorAll("#caseList input[type=checkbox]").forEach((cb) => (cb.checked ? selected.add(cb.value) : selected.delete(cb.value)));
+  for (const id of [...selected]) if (!currentSuite.cases.some((c) => c.id === id)) selected.delete(id);
+  $("selCount").textContent = `${selected.size} selected`;
+}
+function markCase(id, status) {
+  const el = document.getElementById(`cs-${id}`);
+  if (el) { el.textContent = status; el.className = `case-status st-${status}`; }
+}
+async function runSelected() {
+  $("runSelMsg").classList.remove("err-msg");
+  $("runSelMsg").textContent = "";
+  if (!selected.size) { $("runSelMsg").textContent = "Tick the test cases to run first."; $("runSelMsg").classList.add("err-msg"); return; }
+  const ids = currentSuite.cases.map((c) => c.id).filter((id) => selected.has(id));
+  try {
+    const res = await serverFetch(`/api/suites/${encodeURIComponent(currentSuite.id)}/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseIds: ids }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    ids.forEach((id) => markCase(id, "queued"));
+    watch(data.id);
+    $("live-h").scrollIntoView({ behavior: "smooth" });
+  } catch (e) {
+    $("runSelMsg").textContent = e.message;
+    $("runSelMsg").classList.add("err-msg");
+  }
+}
+
+// ---------------- Saved tasks ----------------
+let whoami = { role: "team" };
+let savedTasks = [];
+
+async function loadTasks() {
+  try {
+    savedTasks = await (await serverFetch("/api/tasks")).json();
+    renderTasks();
+  } catch {
+    $("tasks").innerHTML = `<p class="muted">Could not load saved tasks.</p>`;
+  }
+}
+
+function fieldRow(f = { name: "", value: "" }) {
+  return `<div class="field-row"><input type="text" class="fname" value="${esc(f.name)}" placeholder="Field" aria-label="Field name">
+    <input type="text" class="fvalue" value="${esc(f.value)}" placeholder="Value" aria-label="${esc(f.name || "Value")}">
+    <button type="button" class="frm" aria-label="Remove field">×</button></div>`;
+}
+
+function renderTasks() {
+  const box = $("tasks");
+  if (!box) return;
+  const open = new Set([...box.querySelectorAll("details.task[open]")].map((d) => d.dataset.id));
+  const q = ($("taskSearch").value || "").trim().toLowerCase();
+  if (!savedTasks.length) {
+    box.innerHTML = `<p class="muted">No saved tasks yet. Run a workflow above; when it passes it appears here.</p>`;
+    return;
+  }
+  const list = savedTasks.filter((t) => !q || [t.name, t.module, t.instructions, t.panel].join(" ").toLowerCase().includes(q));
+  box.innerHTML = list.map((t) => {
+    const last = t.runs[0];
+    return `<details class="task" data-id="${esc(t.id)}" ${open.has(t.id) ? "open" : ""}>
+      <summary>
+        <span><span class="t">${esc(t.name)}</span><br><span class="sub">${esc(t.panel)} panel · ${t.fields.length} data field(s) · ${t.path.length} remembered step(s) · ${t.runs.length} run(s)${t.documents?.length ? ` · ${t.documents.length} document(s)` : ""}</span></span>
+        <span>${last ? `<span class="status-pill st-${esc(last.status)}">${esc(last.status)}</span> <span class="sub">${esc(when(last.at))}</span>` : ""}</span>
+      </summary>
+      <div class="tbody">
+        <div>
+          <div class="muted" style="font-size:12px;font-weight:600">WORKFLOW</div>
+          <pre>${esc(t.instructions)}</pre>
+          <details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Remembered steps (${t.path.length})</summary>
+            <ol class="path">${t.path.map((p) => `<li>${esc(p)}</li>`).join("")}</ol></details>
+          ${t.documents?.length ? `<div class="runs muted">Reference documents (used again on every rerun): ${t.documents.map((d) => `<a href="/api/tasks/${encodeURIComponent(t.id)}/files/${encodeURIComponent(d.stored)}" target="_blank" rel="noopener">${esc(d.name)}</a>`).join(", ")}</div>` : ""}
+          <div class="runs muted">Recent runs: ${t.runs.slice(0, 6).map((r) => `<a href="${fileUrl(r.report)}" target="_blank" rel="noopener" class="st-${esc(r.status)}">${esc(r.status)} ${esc(when(r.at))}</a>`).join("")}</div>
+        </div>
+        <div>
+          <div class="muted" style="font-size:12px;font-weight:600;margin-bottom:6px">DATA FOR THE NEXT RUN</div>
+          <div class="fields">${(t.fields.length ? t.fields : [{ name: "", value: "" }]).map(fieldRow).join("")}</div>
+          <button type="button" class="ghost small addf">+ Add field</button>
+          <label style="margin-top:10px">Other notes <span class="hint">optional</span></label>
+          <textarea class="tnotes" style="min-height:50px">${esc(t.notes)}</textarea>
+          <div class="task-actions">
+            <button type="button" class="primary trun">Run with this data</button>
+            <button type="button" class="ghost tedit">Edit in form</button>
+            ${whoami.role === "admin" ? `<button type="button" class="danger tdel">Delete</button>` : ""}
+          </div>
+          <div class="note tmsg" role="status"></div>
+        </div>
+      </div>
+    </details>`;
+  }).join("") || `<p class="muted">No saved tasks match.</p>`;
+}
+
+$("taskSearch").addEventListener("input", renderTasks);
+$("tasks").addEventListener("click", async (ev) => {
+  const card = ev.target.closest("details.task");
+  if (!card) return;
+  const task = savedTasks.find((t) => t.id === card.dataset.id);
+  const msg = card.querySelector(".tmsg");
+  if (ev.target.closest(".addf")) {
+    card.querySelector(".fields").insertAdjacentHTML("beforeend", fieldRow());
+  } else if (ev.target.closest(".frm")) {
+    ev.target.closest(".field-row").remove();
+  } else if (ev.target.closest(".tedit")) {
+    const radio = document.querySelector(`input[name=panel][value="${task.panel}"]`);
+    if (radio && !radio.disabled) radio.click();
+    $("module").value = task.module;
+    $("about").value = task.about;
+    $("instructions").value = task.instructions;
+    $("testData").value = [...task.fields.map((f) => `${f.name}: ${f.value}`), task.notes].filter(Boolean).join("\n");
+    $("allowed").value = task.allowedActions.join(", ");
+    saveDraft();
+    $("task-h").scrollIntoView({ behavior: "smooth" });
+    // Bring the task's reference documents into the form too.
+    taskUploads = [];
+    for (const d of task.documents || []) {
+      try {
+        const res = await serverFetch(`/api/tasks/${encodeURIComponent(task.id)}/files/${encodeURIComponent(d.stored)}`);
+        if (!res.ok) continue;
+        const blob = await res.blob();
+        const type = d.kind === "image" ? blob.type : (blob.type.startsWith("text/") ? blob.type : blob.type || "application/octet-stream");
+        taskUploads.push({ name: d.name, type, size: blob.size, data: await readFile(blob) });
+      } catch {}
+    }
+    renderTaskFiles();
+  } else if (ev.target.closest(".tdel")) {
+    if (!confirm(`Delete the saved task "${task.name}"? Its reports stay in Previous runs.`)) return;
+    try {
+      const res = await serverFetch(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error((await res.json()).error);
+      loadTasks();
+    } catch (e) {
+      msg.textContent = e.message;
+      msg.classList.add("err-msg");
+    }
+  } else if (ev.target.closest(".trun")) {
+    const fields = [...card.querySelectorAll(".field-row")]
+      .map((r) => ({ name: r.querySelector(".fname").value.trim(), value: r.querySelector(".fvalue").value }))
+      .filter((f) => f.name);
+    msg.classList.remove("err-msg");
+    msg.textContent = "";
+    try {
+      const res = await serverFetch(`/api/tasks/${encodeURIComponent(task.id)}/run`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ fields, notes: card.querySelector(".tnotes").value }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      watch(data.id);
+      $("live-h").scrollIntoView({ behavior: "smooth" });
+    } catch (e) {
+      msg.textContent = e.message;
+      msg.classList.add("err-msg");
+    }
+  }
+});
+
+// ---------------- Who is using it ----------------
+async function loadWhoami() {
+  try {
+    const me = await (await serverFetch("/api/whoami")).json();
+    whoami = me;
+    renderTasks();
+    $("openSettings").classList.toggle("hidden", me.role !== "admin");
+    $("openAi").classList.toggle("hidden", me.role !== "admin");
+    $("signOut").classList.toggle("hidden", me.local);
+    const url = me.shareUrls?.[0];
+    $("shareBtn").classList.toggle("hidden", !url);
+    $("shareBtn").dataset.url = url || "";
+  } catch {}
+}
+$("shareBtn").addEventListener("click", async () => {
+  const url = $("shareBtn").dataset.url;
+  try {
+    await navigator.clipboard.writeText(url);
+    $("shareBtn").textContent = "Link copied";
+  } catch {
+    window.prompt("Share this link with your team:", url);
+  }
+  setTimeout(() => ($("shareBtn").textContent = "Share link"), 2500);
+});
+$("signOut").addEventListener("click", async () => {
+  await window.fetch("/api/logout", { method: "POST" }).catch(() => {});
+  location.href = "/login";
+});
+
+loadWhoami();
+renderExamples();
+loadPanels().catch(() => { $("meta").textContent = "Cannot reach the QA agent. Start it with the QA Agent launcher."; });
+loadHistory();
+loadBugs();
+loadSuites();
+loadTasks();
+</script>
+</body>
+</html>

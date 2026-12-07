@@ -1,0 +1,16 @@
+# Run QA Agent on a server:   docker compose up -d --build
+# First create data/.env from deploy/server.env.example (team and admin passwords, UI_HOSTS).
+services:
+  qa-agent:
+    build: .
+    image: qa-agent:latest
+    restart: unless-stopped
+    ports:
+      - "4800:4800"
+    volumes:
+      - ./data:/data
+    # Chromium needs more shared memory than Docker's 64 MB default.
+    shm_size: "1gb"
+    # Lets the container reach an Ollama / LM Studio running on the host machine.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

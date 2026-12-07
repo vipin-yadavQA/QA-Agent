@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA Agent</title>
+<link rel="icon" type="image/png" href="/assets/qa-agent-256.png">
+<style>
+:root { --bg: #f5f6f8; --surface: #ffffff; --surface-2: #f0f2f5; --fg: #1b1d21; --muted: #646a73; --line: #e2e5ea; --accent: #2f7d5b; --accent-fg: #fff; --fail: #c62828; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111214; --surface: #1a1c1f; --surface-2: #222529; --fg: #e9eaec; --muted: #9ba1a9; --line: #2d3036; --accent: #4fb386; --accent-fg: #0d1a14; --fail: #ff6b6b; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 16px; }
+.card { width: min(380px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 28px 24px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.brand img { width: 40px; height: 40px; border-radius: 10px; }
+h1 { margin: 0; font-size: 20px; }
+p { color: var(--muted); margin: 0 0 18px; }
+label { display: block; font-weight: 600; margin-bottom: 6px; }
+input { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font: inherit; color: var(--fg); background: var(--surface-2); }
+input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+button { width: 100%; margin-top: 14px; border: 0; border-radius: 8px; padding: 11px; font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-fg); cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
+.msg { min-height: 20px; margin-top: 10px; color: var(--fail); font-size: 13px; }
+.hint { margin-top: 14px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="brand"><img src="/assets/qa-agent-256.png" alt=""><h1>QA Agent</h1></div>
+  <p>AI-driven manual testing for your web app. Sign in with the team password.</p>
+  <form id="f">
+    <label for="pw">Password</label>
+    <input type="password" id="pw" autocomplete="current-password" required autofocus>
+    <button type="submit" id="go">Sign in</button>
+    <div class="msg" id="msg" role="alert"></div>
+  </form>
+  <div class="hint">Ask the QA Agent owner for the password. Tests run on the owner's PC.</div>
+</main>
+<script>
+document.getElementById("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const go = document.getElementById("go"), msg = document.getElementById("msg");
+  msg.textContent = "";
+  go.disabled = true;
+  try {
+    const res = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: document.getElementById("pw").value }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Sign-in failed.");
+    location.href = "/";
+  } catch (err) {
+    msg.textContent = err.message === "Failed to fetch" ? "QA Agent isn't reachable right now. Check that the owner's PC is on." : err.message;
+    go.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

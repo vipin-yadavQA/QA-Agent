@@ -1,0 +1,34 @@
+{
+  "name": "qa-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "LLM-driven QA agent: explore a web app, generate test plans, emit Playwright specs",
+  "scripts": {
+    "qa": "tsx src/cli.ts",
+    "explore": "tsx src/cli.ts explore",
+    "generate": "tsx src/cli.ts generate",
+    "codegen": "tsx src/cli.ts codegen",
+    "execute": "tsx src/cli.ts execute",
+    "ui": "tsx src/ui-server.ts",
+    "all": "tsx src/cli.ts all",
+    "test": "playwright test",
+    "test:ui": "playwright test --ui",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "latest",
+    "dotenv": "^16.4.5",
+    "exceljs": "^4.4.0",
+    "mammoth": "1.9.0",
+    "unpdf": "^2.2.3",
+    "yaml": "^2.5.0",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
