@@ -64,6 +64,13 @@ const TOOLS = {
     input: z.object({ target: Target, checked: z.boolean() }),
   },
   press: { description: "Press a key, e.g. Enter, Escape, Tab.", input: z.object({ key: z.string() }) },
+  scroll: {
+    description:
+      "Scroll the page or one scrollable area (a list, column, table or panel). to='bottom' keeps scrolling until no more items load: " +
+      "use it before counting the items of a list. 'down'/'up' move about one screen; 'top' goes back to the start. " +
+      "target: any element inside the area to scroll, e.g. one of the list's items (null = the whole page).",
+    input: z.object({ to: z.enum(["bottom", "top", "down", "up"]), target: Target.nullable() }),
+  },
   snapshot: { description: "Get the current URL, title, and accessibility tree.", input: z.object({}) },
   screenshot: {
     description: "Take a screenshot as evidence and look at it. Use a short label like 'total-mismatch'.",
@@ -98,6 +105,10 @@ How to work:
   confusing or misspelled text, controls that are hidden or unusable.
 - Expected results prefixed "ASSUMPTION:" are guesses. If the app behaves differently, record it with
   kind "assumption" so a human can decide which is right.
+- Lists often sit in their own scroll area or load more items as you scroll, so what is on screen may not
+  be all of it. Before you count a list's items, compare a count with another screen, or say an item is
+  missing, scroll that list to the bottom with the scroll tool (target one of its items) and count from the
+  page state that follows. A count shown in a heading is a claim to check against the items listed.
 - Take a screenshot as evidence whenever you find a discrepancy, and reference its label.
 - Before each action, write one short sentence saying what you are about to do and why; it goes into the
   run log the QA engineer reads.
@@ -240,6 +251,7 @@ interface TestRun {
 /** Execute one browser tool call and return the tool_result content. */
 async function runTool(run: TestRun, name: ToolName, input: unknown): Promise<string | Part[]> {
   const { page, feature } = run;
+  let note = "";
   const guard = (t: Target) => {
     if (isBlockedAction(t.name, feature.allowedActions)) {
       throw new ActionRefused(`Refused by safety guard: "${t.name}" looks destructive and is not in allowedActions.`);
@@ -257,7 +269,16 @@ async function runTool(run: TestRun, name: ToolName, input: unknown): Promise<st
     case "click": {
       const { target } = TOOLS.click.input.parse(input);
       guard(target);
-      await locate(page, target).click({ timeout: ACTION_TIMEOUT });
+      const el = locate(page, target);
+      try {
+        await el.click({ timeout: ACTION_TIMEOUT });
+      } catch (e) {
+        // A control that animates forever (e.g. a pulsing launcher) never counts as stable, so a normal
+        // click always times out. A person can still click it: retry once without the stability wait.
+        if (!/element is not stable/.test((e as Error).message) || !(await el.isEnabled().catch(() => false))) throw e;
+        await el.click({ force: true, timeout: ACTION_TIMEOUT });
+        note = `Note: "${target.name}" never stopped moving (continuous animation), so it was clicked without waiting for it to settle. Check that the click had the intended effect.`;
+      }
       break;
     }
     case "fill": {
@@ -294,6 +315,11 @@ async function runTool(run: TestRun, name: ToolName, input: unknown): Promise<st
       await page.keyboard.press(key);
       break;
     }
+    case "scroll": {
+      const { to, target } = TOOLS.scroll.input.parse(input);
+      note = await scroll(page, to, target);
+      break;
+    }
     case "snapshot":
       break;
     case "screenshot": {
@@ -319,7 +345,62 @@ async function runTool(run: TestRun, name: ToolName, input: unknown): Promise<st
     await page.goBack().catch(() => {});
     throw new ActionRefused(`${(e as Error).message}. Navigated back.`);
   }
-  return observe(page, run.signals);
+  const state = await observe(page, run.signals);
+  return note ? `${note}\n${state}` : state;
+}
+
+type ScrollTo = "bottom" | "top" | "down" | "up";
+
+/**
+ * Scroll the nearest scrollable ancestor of target (or the page). "bottom" repeats until the content
+ * stops growing, so infinite-scroll and lazy-loaded lists are fully loaded before the tester counts them.
+ */
+export async function scroll(page: Page, to: ScrollTo, target: Target | null): Promise<string> {
+  const handle = target ? await locate(page, target).elementHandle({ timeout: ACTION_TIMEOUT }) : null;
+  const once = (dir: ScrollTo) =>
+    page.evaluate(
+      ([el, dir]) => {
+        // No named helper functions in here: tsx wraps them in __name(), which does not exist in the page.
+        let box = el as Element | null;
+        while (
+          box &&
+          box !== document.body &&
+          !(/(auto|scroll|overlay)/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1)
+        ) {
+          box = box.parentElement;
+        }
+        const area = box && box !== document.body ? box : (document.scrollingElement ?? document.documentElement);
+        const before = area.scrollTop;
+        if (dir === "bottom") area.scrollTop = area.scrollHeight;
+        else if (dir === "top") area.scrollTop = 0;
+        else area.scrollTop += (dir === "down" ? 0.9 : -0.9) * area.clientHeight;
+        return { inArea: area !== document.scrollingElement, height: area.scrollHeight, moved: area.scrollTop !== before };
+      },
+      [handle, dir] as const,
+    );
+  const settle = async () => {
+    await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
+    await page.waitForTimeout(400);
+  };
+
+  let r = await once(to);
+  await settle();
+  const where = r.inArea ? "the scroll area around the target" : "the page";
+  if (to !== "bottom") return `Scrolled ${where} ${to === "top" ? "to the top" : to}${r.moved ? "" : " (it did not move: already there, or not scrollable)"}.`;
+
+  const start = r.height;
+  let moved = r.moved;
+  for (let rounds = 0, stable = 0; stable < 2 && rounds < 30; rounds++) {
+    const prev = r.height;
+    r = await once("bottom");
+    await settle();
+    moved ||= r.moved;
+    stable = r.height === prev ? stable + 1 : 0;
+  }
+  if (!moved) {
+    return `Scrolled ${where} to the bottom: it did not move (already at the bottom, or not scrollable${target ? "" : "; if a list has its own scroll area, pass one of its items as target"}).`;
+  }
+  return `Scrolled ${where} to the bottom${r.height > start ? "; more content loaded while scrolling" : ""}. Everything loaded is in the tree below.`;
 }
 
 // ---------- Agent loop ----------
@@ -538,6 +619,10 @@ function describeAction(name: string, input: unknown): string {
       return `${i.checked ? "Tick" : "Untick"} ${t}`;
     case "press":
       return `Press ${i.key}`;
+    case "scroll": {
+      const s = input as { to?: string };
+      return `Scroll ${t ? `the list around ${t}` : "the page"} ${s.to === "bottom" || s.to === "top" ? `to the ${s.to}` : s.to}`;
+    }
     case "snapshot":
       return "Read the page";
     case "screenshot":
