@@ -1115,7 +1115,7 @@ export async function executeTask(
 }
 
 /** How one generated manual test case is presented to the AI tester. */
-function casePrompt(suite: Suite, c: ManualCase): string {
+function casePrompt(suite: Suite, c: ManualCase, allowedActions: string[] = []): string {
   return `You are working in the ${suite.panel} panel of the application. You are already logged in.
 
 Module: ${suite.module}
@@ -1133,7 +1133,8 @@ Steps:
 ${c.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}
 
 Expected result: ${c.expected}
-${c.type === "exploratory" ? "\nThis is an exploratory charter: explore within its scope for up to about 15 actions and record anything wrong as a discrepancy.\n" : ""}
+${allowedActions.length ? `Actions allowed despite the safety guard: ${JSON.stringify(allowedActions)}
+` : ""}${c.type === "exploratory" ? "\nThis is an exploratory charter: explore within its scope for up to about 15 actions and record anything wrong as a discrepancy.\n" : ""}
 If a precondition cannot be met, finish with status "blocked" and say which one.`;
 }
 
@@ -1144,11 +1145,23 @@ const WORST: Record<RecordResult["status"], number> = { pass: 0, blocked: 1, fai
  * session per case. Writes one report covering all cases (even if the run fails part-way);
  * bugs show up in the UI's bug list.
  */
+export interface SuiteRunOptions {
+  /** Reference documents every case's tester reads first (e.g. the PRD sent with a task). */
+  docs?: Part[];
+  /** Element names that may be clicked even though they look destructive. */
+  allowedActions?: string[];
+}
+
+/**
+ * Run test cases one by one, each in its own browser session with its own turn budget, and write one
+ * combined report.
+ */
 export async function executeSuite(
   suite: Suite,
   caseIds: string[],
   hooks: RunHooks = {},
   runName?: string,
+  opts: SuiteRunOptions = {},
 ): Promise<{ report: string; results: TestResult[] }> {
   const cases = suite.cases.filter((c) => caseIds.includes(c.id));
   if (!cases.length) throw new Error("Select at least one test case to run.");
@@ -1162,13 +1175,34 @@ export async function executeSuite(
   const activity = activityLog(outDir, hooks.onEvent);
   const emit = activity.emit;
   activity.line(`START    ${suite.panel} panel (${config.baseUrl}) · ${suite.module}: ${cases.length} case(s)`);
-  const feature: Feature = { name: "suite", description: suiteDescription(suite), panel: suite.panel, requiresAuth: true };
+  const feature: Feature = {
+    name: "suite",
+    description: suiteDescription(suite),
+    panel: suite.panel,
+    requiresAuth: true,
+    allowedActions: opts.allowedActions,
+  };
 
   const usage: RunUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const startedAt = new Date().toISOString();
   const results: TestResult[] = [];
   let error: string | undefined;
   let browser: Browser | undefined;
+  const snapshot = (note?: string): RunReport => ({
+    feature: `${suite.module}: ${results.length} test case(s)`,
+    module: suite.module,
+    description: suiteDescription(suite),
+    panel: suite.panel,
+    baseUrl: config.baseUrl,
+    model: config.model,
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    usage,
+    results: [...results],
+    inputs: { about: suiteDescription(suite) },
+    events: activity.events,
+    error: note,
+  });
   try {
     browser = await chromium.launch(uiLaunch());
     const contextOpts = { baseURL: config.baseUrl, viewport: { width: 1440, height: 900 } };
@@ -1182,9 +1216,10 @@ export async function executeSuite(
       if (hooks.signal?.aborted) break;
       emit({ type: "case", index: i + 1, total: cases.length, id: c.id, title: c.title });
       const spec: CaseSpec = {
-        prompt: casePrompt(suite, c),
+        prompt: casePrompt(suite, c, opts.allowedActions),
         startPath: "/",
         meta: { title: `${c.id}: ${c.title}`, type: c.type, priority: c.priority, steps: c.steps, expected: c.expected },
+        docs: opts.docs?.length ? opts.docs : undefined,
       };
       const context = await browser.newContext({ ...contextOpts, storageState });
       let result: TestResult;
@@ -1197,6 +1232,8 @@ export async function executeSuite(
       }
       results.push(result);
       emit({ type: "caseResult", index: i + 1, id: c.id, status: result.status, bugs: result.discrepancies.length });
+      // Save the combined report so far: if QA Agent is closed mid-run, the finished cases are not lost.
+      await writeReport(outDir, snapshot(`only ${results.length} of ${cases.length} case(s) had finished when this report was saved. If QA Agent was closed or interrupted, the remaining cases were not run.`), { shareable: false }).catch(() => {});
     }
   } catch (e) {
     error = (e as Error).message.split("\n")[0];
@@ -1205,21 +1242,7 @@ export async function executeSuite(
     await browser?.close().catch(() => {});
   }
 
-  const report = await writeReport(outDir, {
-    feature: `${suite.module}: ${results.length} test case(s)`,
-    module: suite.module,
-    description: suiteDescription(suite),
-    panel: suite.panel,
-    baseUrl: config.baseUrl,
-    model: config.model,
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    usage,
-    results,
-    inputs: { about: suiteDescription(suite) },
-    events: activity.events,
-    error,
-  });
+  const report = await writeReport(outDir, snapshot(error));
   const count = (s: RecordResult["status"]) => results.filter((r) => r.status === s).length;
   const worst = results.reduce<RecordResult["status"]>((w, r) => (WORST[r.status] > WORST[w] ? r.status : w), "pass");
   emit({

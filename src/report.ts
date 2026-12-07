@@ -347,11 +347,12 @@ export async function exportShareable(outDir: string): Promise<{ html: string; p
 }
 
 /** Write report.html, discrepancies.csv and results.json into outDir, plus the shareable PDF and HTML; returns the HTML path. */
-export async function writeReport(outDir: string, report: RunReport): Promise<string> {
+export async function writeReport(outDir: string, report: RunReport, opts: { shareable?: boolean } = {}): Promise<string> {
   await fs.writeFile(path.join(outDir, "results.json"), JSON.stringify(report, null, 2));
   await fs.writeFile(path.join(outDir, "discrepancies.csv"), toCsv(report));
   const html = path.join(outDir, "report.html");
   await fs.writeFile(html, toHtml(report));
+  if (opts.shareable === false) return html;
   console.log(`  report -> ${path.relative(config.paths.root, html)}`);
   try {
     const { pdf } = await exportShareable(outDir);

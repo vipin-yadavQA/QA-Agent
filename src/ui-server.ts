@@ -8,7 +8,8 @@ import { config, describePanel, PANELS, parsePanel, readPanelSettings, writePane
 import { executeSuite, executeTask, showBrowser, type RunEvent, type TaskInput } from "./execute.js";
 import { exportShareable, shareName } from "./report.js";
 import { suiteXlsx, suiteXlsxName } from "./suite-excel.js";
-import { generateSuite, listSuites, loadSuite, suiteCsv, type Upload } from "./suites.js";
+import { readCaseList } from "./case-import.js";
+import { generateSuite, listSuites, loadSuite, suiteCsv, toBlocks, type Suite, type Upload } from "./suites.js";
 import { deleteTask, fieldsToTestData, listTasks, loadTask, loadTaskDocuments, rememberRun, taskFilesDir } from "./tasks.js";
 
 /**
@@ -251,6 +252,44 @@ function parseUploads(value: unknown): Upload[] {
 /** Run a written workflow; when it passes, remember it (or refresh the saved task it came from). */
 function startTaskJob(input: TaskInput, savedTaskId?: string): Job {
   const id = `${input.panel}-task-${stamp()}`;
+  const caseFile = input.documents?.find((d) => /.(csv|xlsx)$/i.test(d.name));
+  if (caseFile) {
+    // A test-case list is run case by case (own browser session and turn budget each) with one combined
+    // report; as one task, every case shares a single budget and only the first ~20 get done.
+    return startJob("run", id, async (job) => {
+      const cases = await readCaseList(caseFile).catch(() => null);
+      const hooks = { onEvent: (e: RunEvent) => publish(job, e), signal: job.controller.signal };
+      if (!cases) {
+        await executeTask(input, hooks, id);
+        return;
+      }
+      const others = (input.documents ?? []).filter((d) => d !== caseFile);
+      const suite: Suite = {
+        id,
+        panel: input.panel,
+        module: input.module?.trim() || path.parse(caseFile.name).name,
+        about: [
+          input.about?.trim(),
+          input.instructions.trim() && `Instructions from the QA engineer (they apply to every test case):\n${input.instructions.trim()}`,
+          input.testData?.trim() && `Test data:\n${input.testData.trim()}`,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        createdAt: new Date().toISOString(),
+        model: config.model,
+        files: [],
+        summary: "",
+        gaps: [],
+        cases,
+      };
+      publish(job, {
+        type: "status",
+        text: `${caseFile.name} is a list of ${cases.length} test case(s). Running each in its own session, with one combined report${others.length ? ` (every case also gets: ${others.map((d) => d.name).join(", ")})` : ""}.`,
+      });
+      const docs = others.length ? (await toBlocks(others)).blocks : undefined;
+      await executeSuite(suite, cases.map((c) => c.id), hooks, id, { docs, allowedActions: input.allowedActions });
+    });
+  }
   console.log(`\n> run ${id}\n  ${input.module ? `${input.module}: ` : ""}${input.instructions.split("\n")[0]}${savedTaskId ? `  (saved task ${savedTaskId})` : ""}`);
   return startJob("run", id, async (job) => {
     const { report, result } = await executeTask(input, { onEvent: (e) => publish(job, e), signal: job.controller.signal }, id);
