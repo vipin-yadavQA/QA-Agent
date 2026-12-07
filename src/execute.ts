@@ -108,7 +108,9 @@ How to work:
 - Lists often sit in their own scroll area or load more items as you scroll, so what is on screen may not
   be all of it. Before you count a list's items, compare a count with another screen, or say an item is
   missing, scroll that list to the bottom with the scroll tool (target one of its items) and count from the
-  page state that follows. A count shown in a heading is a claim to check against the items listed.
+  page state that follows. A count shown in a heading is a claim to check against the items listed, and on
+  pages that load more as you scroll it often only covers the items loaded so far. The page state tells
+  you when there is more content below ("Not everything is loaded or in view").
 - Take a screenshot as evidence whenever you find a discrepancy, and reference its label.
 - Before each action, write one short sentence saying what you are about to do and why; it goes into the
   run log the QA engineer reads.
@@ -195,12 +197,44 @@ async function observe(page: Page, signals: PageSignals): Promise<string> {
     aria = `${aria.slice(0, MAX_SNAPSHOT_CHARS)}\n... (accessibility tree truncated at ${MAX_SNAPSHOT_CHARS} characters)`;
   }
   const issues = signals.drain();
+  const more = await scrollHints(page);
   return [
     `URL: ${page.url()}`,
     `Title: ${await page.title()}`,
     issues.length ? `Errors since last action:\n${issues.map((i) => `- ${i}`).join("\n")}` : "Errors since last action: none",
+    ...(more.length
+      ? [
+          `Not everything is loaded or in view:\n${more.map((m) => `- ${m}`).join("\n")}\n` +
+            "Lists may load more items as you scroll, and a count in a heading may only cover the items loaded so far. " +
+            "Before counting or comparing a list, scroll it to the bottom with the scroll tool (target null for the page).",
+        ]
+      : []),
     `Accessibility tree:\n${aria}`,
   ].join("\n");
+}
+
+/** Where the page or one of its scroll areas has content below the visible part. */
+export async function scrollHints(page: Page): Promise<string[]> {
+  return page
+    .evaluate(() => {
+      // No named helper functions in here: tsx wraps them in __name(), which does not exist in the page.
+      const out: string[] = [];
+      const doc = document.scrollingElement ?? document.documentElement;
+      const below = doc.scrollHeight - (doc.scrollTop + doc.clientHeight);
+      if (below > 50) {
+        const seen = Math.round((100 * (doc.scrollTop + doc.clientHeight)) / doc.scrollHeight);
+        out.push(`the page continues below what is visible (about ${seen}% of its current height seen)`);
+      }
+      for (const el of Array.from(document.querySelectorAll("body *"))) {
+        if (out.length >= 5) break;
+        if (el.clientHeight < 80 || !/(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY)) continue;
+        if (el.scrollHeight - (el.scrollTop + el.clientHeight) <= 50) continue;
+        const label = (el.getAttribute("aria-label") || (el as HTMLElement).innerText || "").trim().split("\n")[0].slice(0, 60);
+        out.push(`a scroll area starting "${label}" has more content below`);
+      }
+      return out;
+    })
+    .catch(() => []);
 }
 
 class ActionRefused extends Error {}
@@ -252,10 +286,14 @@ interface TestRun {
 async function runTool(run: TestRun, name: ToolName, input: unknown): Promise<string | Part[]> {
   const { page, feature } = run;
   let note = "";
-  const guard = (t: Target) => {
-    if (isBlockedAction(t.name, feature.allowedActions)) {
-      throw new ActionRefused(`Refused by safety guard: "${t.name}" looks destructive and is not in allowedActions.`);
+  // `from`: the element being clicked; null = the focused element (Enter key).
+  const guard = async (t: Target, from: Locator | null) => {
+    if (!isBlockedAction(t.name, feature.allowedActions)) return;
+    if (AI_CHAT_SEND.test(t.name.trim()) && AI_CHAT_BOX.test(await messageBoxLabel(page, from))) {
+      note = `Note: "${t.name}" was allowed by the safety guard because it sends a message to the AI assistant.`;
+      return;
     }
+    throw new ActionRefused(`Refused by safety guard: "${t.name}" looks destructive and is not in allowedActions.`);
   };
 
   switch (name) {
@@ -268,8 +306,8 @@ async function runTool(run: TestRun, name: ToolName, input: unknown): Promise<st
     }
     case "click": {
       const { target } = TOOLS.click.input.parse(input);
-      guard(target);
       const el = locate(page, target);
+      await guard(target, el);
       try {
         await el.click({ timeout: ACTION_TIMEOUT });
       } catch (e) {
@@ -293,7 +331,7 @@ async function runTool(run: TestRun, name: ToolName, input: unknown): Promise<st
     }
     case "check": {
       const { target, checked } = TOOLS.check.input.parse(input);
-      guard(target);
+      await guard(target, locate(page, target));
       await locate(page, target).setChecked(checked, { timeout: ACTION_TIMEOUT });
       break;
     }
@@ -310,7 +348,7 @@ async function runTool(run: TestRun, name: ToolName, input: unknown): Promise<st
           if (!clickable) return "";
           return clickable.getAttribute("aria-label") || clickable.innerText || (clickable as HTMLInputElement).value || "";
         });
-        if (trigger) guard({ by: "text", role: null, name: trigger.trim() });
+        if (trigger) await guard({ by: "text", role: null, name: trigger.trim() }, null);
       }
       await page.keyboard.press(key);
       break;
@@ -349,6 +387,36 @@ async function runTool(run: TestRun, name: ToolName, input: unknown): Promise<st
   return note ? `${note}\n${state}` : state;
 }
 
+/**
+ * Sending a chat message to the in-app AI assistant is the assistant's core function, not a risky action,
+ * so a plain "Send" is allowed when the message box it sends belongs to the assistant. Every other send
+ * (supplier threads, "Send RFQ", "Send PO", ...) stays blocked unless the task allows it.
+ */
+const AI_CHAT_SEND = /^send( message)?$/i;
+const AI_CHAT_BOX = /\bpactap ai\b/i;
+
+/** Label and placeholder of the message box that `from` (or the focused element) belongs to. */
+export async function messageBoxLabel(page: Page, from: Locator | null): Promise<string> {
+  const handle = from ? await from.elementHandle({ timeout: 3000 }).catch(() => null) : null;
+  return page
+    .evaluate((el) => {
+      // No named helper functions in here: tsx wraps them in __name(), which does not exist in the page.
+      const BOX = "textarea, input[type=text], input:not([type]), [contenteditable=true], [role=textbox]";
+      const start = (el as Element | null) ?? document.activeElement;
+      if (!start) return "";
+      let box: Element | null = start.matches(BOX) ? start : (start.closest("form")?.querySelector(BOX) ?? null);
+      for (let up = start.parentElement, i = 0; !box && up && i < 6; up = up.parentElement, i++) box = up.querySelector(BOX);
+      if (!box) return "";
+      const labelledBy = (box.getAttribute("aria-labelledby") ?? "")
+        .split(/\s+/)
+        .map((id) => (id ? (document.getElementById(id)?.textContent ?? "") : ""))
+        .join(" ");
+      const labels = Array.from((box as HTMLInputElement).labels ?? []).map((l) => l.textContent ?? "").join(" ");
+      return [box.getAttribute("aria-label"), box.getAttribute("placeholder"), labelledBy, labels].filter(Boolean).join(" | ");
+    }, handle)
+    .catch(() => "");
+}
+
 type ScrollTo = "bottom" | "top" | "down" | "up";
 
 /**
@@ -357,7 +425,9 @@ type ScrollTo = "bottom" | "top" | "down" | "up";
  */
 export async function scroll(page: Page, to: ScrollTo, target: Target | null): Promise<string> {
   const handle = target ? await locate(page, target).elementHandle({ timeout: ACTION_TIMEOUT }) : null;
-  const once = (dir: ScrollTo) =>
+  // Scrolls (unless dir is "measure") and reports the area's position. Instant, not smooth: sites with
+  // CSS scroll-behavior: smooth would otherwise still be moving when the position is read.
+  const act = (dir: ScrollTo | "measure") =>
     page.evaluate(
       ([el, dir]) => {
         // No named helper functions in here: tsx wraps them in __name(), which does not exist in the page.
@@ -370,37 +440,47 @@ export async function scroll(page: Page, to: ScrollTo, target: Target | null): P
           box = box.parentElement;
         }
         const area = box && box !== document.body ? box : (document.scrollingElement ?? document.documentElement);
-        const before = area.scrollTop;
-        if (dir === "bottom") area.scrollTop = area.scrollHeight;
-        else if (dir === "top") area.scrollTop = 0;
-        else area.scrollTop += (dir === "down" ? 0.9 : -0.9) * area.clientHeight;
-        return { inArea: area !== document.scrollingElement, height: area.scrollHeight, moved: area.scrollTop !== before };
+        if (dir !== "measure") {
+          const top =
+            dir === "bottom" ? area.scrollHeight : dir === "top" ? 0 : area.scrollTop + (dir === "down" ? 0.9 : -0.9) * area.clientHeight;
+          area.scrollTo({ top, behavior: "instant" as ScrollBehavior });
+        }
+        return { inArea: area !== document.scrollingElement, top: area.scrollTop, height: area.scrollHeight, client: area.clientHeight };
       },
       [handle, dir] as const,
     );
   const settle = async () => {
     await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(600);
   };
 
-  let r = await once(to);
-  await settle();
-  const where = r.inArea ? "the scroll area around the target" : "the page";
-  if (to !== "bottom") return `Scrolled ${where} ${to === "top" ? "to the top" : to}${r.moved ? "" : " (it did not move: already there, or not scrollable)"}.`;
-
-  const start = r.height;
-  let moved = r.moved;
-  for (let rounds = 0, stable = 0; stable < 2 && rounds < 30; rounds++) {
-    const prev = r.height;
-    r = await once("bottom");
+  const start = await act("measure");
+  const where = start.inArea ? "the scroll area around the target" : "the page";
+  if (to !== "bottom") {
+    await act(to);
     await settle();
-    moved ||= r.moved;
-    stable = r.height === prev ? stable + 1 : 0;
+    const end = await act("measure");
+    return `Scrolled ${where} ${to === "top" ? "to the top" : to}${end.top === start.top ? " (it did not move: already there, or not scrollable)" : ""}.`;
   }
-  if (!moved) {
+
+  // Keep going until we are at the bottom and nothing new has loaded for QUIET_MS. Infinite-scroll pages
+  // often wait a moment (debounce) before fetching the next items, so a single quiet check is not enough.
+  const QUIET_MS = 3000;
+  const deadline = Date.now() + 60_000;
+  let last = start;
+  let grewAt = Date.now();
+  while (Date.now() < deadline) {
+    await act("bottom");
+    await settle();
+    const now = await act("measure");
+    if (now.height !== last.height) grewAt = Date.now();
+    last = now;
+    if (now.top + now.client >= now.height - 2 && Date.now() - grewAt >= QUIET_MS) break;
+  }
+  if (last.top === start.top && last.height === start.height) {
     return `Scrolled ${where} to the bottom: it did not move (already at the bottom, or not scrollable${target ? "" : "; if a list has its own scroll area, pass one of its items as target"}).`;
   }
-  return `Scrolled ${where} to the bottom${r.height > start ? "; more content loaded while scrolling" : ""}. Everything loaded is in the tree below.`;
+  return `Scrolled ${where} to the bottom${last.height > start.height ? "; more content loaded while scrolling" : ""}. Everything loaded is in the tree below.`;
 }
 
 // ---------- Agent loop ----------
