@@ -11,7 +11,9 @@ import { storeUploads, toBlocks, type ManualCase, type Suite, type Upload } from
 
 
 /** Model turns allowed per test case before it is marked blocked. */
-const MAX_TURNS = 40;
+const MAX_TURNS = Number(process.env.QA_MAX_TURNS) || 40;
+/** From this many turns before the limit, the tester is told how many it has left. */
+const WARN_TURNS = 5;
 /** ARIA snapshots above this size are cut, and the model is told so. */
 const MAX_SNAPSHOT_CHARS = 40_000;
 const ACTION_TIMEOUT = 10_000;
@@ -600,6 +602,7 @@ async function runCase(
     ];
     const tools = toolDefs();
     let nudged = false;
+    let stopReason = `The ${MAX_TURNS}-turn limit for one test case has been reached.`;
 
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       if (hooks.signal?.aborted) {
@@ -622,7 +625,10 @@ async function runCase(
 
       const uses = response.toolCalls;
       if (uses.length === 0) {
-        if (nudged) break;
+        if (nudged) {
+          stopReason = "You stopped using the browser tools without recording a result.";
+          break;
+        }
         nudged = true;
         messages.push({ role: "user", content: "Continue the test using the browser tools, and finish by calling the record_result tool." });
         continue;
@@ -645,10 +651,12 @@ async function runCase(
           const content = await runTool(run, name, use.input);
           results.push({ id: use.id, content });
         } catch (e) {
+          // Zod's own message is a multi-line JSON dump whose first line is just "[".
+          const message = e instanceof z.ZodError ? `Invalid tool input: ${z.prettifyError(e).replace(/\n/g, " ")}` : (e as Error).message;
           entry.ok = false;
-          entry.error = (e as Error).message.split("\n")[0];
+          entry.error = message.split("\n")[0];
           if (e instanceof ActionRefused) entry.refused = true;
-          results.push({ id: use.id, isError: true, content: (e as Error).message });
+          results.push({ id: use.id, isError: true, content: message });
         }
         run.log.push(entry);
         const url = page.isClosed() ? undefined : page.url();
@@ -666,7 +674,27 @@ async function runCase(
       }
 
       if (final) return finish(final);
+      const left = MAX_TURNS - turn - 1;
+      if (left > 0 && left <= WARN_TURNS && results.length) {
+        results[results.length - 1] = withText(
+          results[results.length - 1],
+          `[QA Agent] ${left} turn(s) left for this test case. Finish the check you are on, then call record_result ` +
+            "with every discrepancy found so far. Anything not recorded by then is lost.",
+        );
+      }
       messages.push({ role: "tool", results });
+    }
+
+    // Out of turns (or the tester stopped acting): give it one last turn in which it can only record what it
+    // found, so the discrepancies it noticed along the way reach the report instead of being thrown away.
+    const wrapped = await wrapUp(messages, stopReason, hooks.signal, (u) => addUsage(usage, u));
+    if (wrapped) {
+      note({ kind: "status", text: `${stopReason} The tester recorded its findings so far.`, ok: false });
+      return finish({
+        ...wrapped,
+        status: wrapped.status === "pass" ? "blocked" : wrapped.status,
+        actual: `Stopped before finishing: ${stopReason}\n\n${wrapped.actual}`,
+      });
     }
   } catch (e) {
     // The browser or the model API failed mid-case: keep what was logged so far.
@@ -680,6 +708,57 @@ async function runCase(
     actual: `Did not finish within ${MAX_TURNS} model turns.`,
     discrepancies: [],
   });
+}
+
+function withText(r: ToolResultMsg, text: string): ToolResultMsg {
+  return { ...r, content: typeof r.content === "string" ? `${r.content}\n\n${text}` : [...r.content, { type: "text", text }] };
+}
+
+/**
+ * One final model call in which only record_result is accepted. Returns the recorded result, or undefined
+ * if the model still does not record one (two attempts).
+ */
+async function wrapUp(
+  messages: ChatMessage[],
+  reason: string,
+  signal: AbortSignal | undefined,
+  count: (u: Usage) => void,
+): Promise<RecordResult | undefined> {
+  // Same tool list as the rest of the conversation: Claude binds its earlier thinking to the tools it was
+  // given, and a different list makes the API reject the request. Other tools are refused below instead.
+  const tools = toolDefs();
+  let ask =
+    `[QA Agent] ${reason} Do not use the browser any more. Call record_result now:\n` +
+    '- status: "fail" if any expected result was not met, otherwise "blocked" (the test was not finished).\n' +
+    "- discrepancies: every discrepancy you found so far, each with its evidence screenshot label.\n" +
+    "- actual: what you tested and what you observed, then the checks you did not get to.";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) return undefined;
+    const last = messages[messages.length - 1];
+    if (last?.role === "tool" && last.results.length) {
+      last.results[last.results.length - 1] = withText(last.results[last.results.length - 1], ask);
+    } else {
+      messages.push({ role: "user", content: ask });
+    }
+    const response = await chat({ system: SYSTEM, tools, messages, maxTokens: 16000, signal });
+    count(response.usage);
+    messages.push({ role: "assistant", text: response.text, toolCalls: response.toolCalls, raw: response.raw });
+    const results: ToolResultMsg[] = [];
+    let recorded: RecordResult | undefined;
+    for (const call of response.toolCalls) {
+      const parsed = call.name === "record_result" ? RecordResult.safeParse(call.input) : undefined;
+      if (parsed?.success) recorded ??= parsed.data;
+      results.push({
+        id: call.id,
+        isError: !parsed?.success,
+        content: parsed?.success ? "Recorded." : parsed ? `Invalid input: ${z.prettifyError(parsed.error)}` : "Only record_result is available now.",
+      });
+    }
+    if (recorded) return recorded;
+    if (results.length) messages.push({ role: "tool", results });
+    ask = "[QA Agent] No valid result was recorded. Call record_result now, exactly as described above.";
+  }
+  return undefined;
 }
 
 /** One plain-language line for the report's step-by-step log. */
