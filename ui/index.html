@@ -306,9 +306,9 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
       <label>Reference documents <span class="hint">optional: the tester reads these and tests against them</span></label>
       <div class="drop" id="taskDrop" tabindex="0" role="button" aria-label="Add reference documents">
         <strong>Drop the module's documents here</strong> or click to choose<br>
-        <span style="font-size:12px">Requirement / spec docs: PDF, Word (.docx), TXT, MD, CSV, and PNG/JPG design screenshots</span>
+        <span style="font-size:12px">Requirement / spec docs: PDF, Word (.docx), Excel (.xlsx/.xlsm), CSV, TXT, MD, and PNG/JPG design screenshots. An Excel/CSV test-case sheet is run case by case</span>
       </div>
-      <input type="file" id="taskFileInput" multiple accept=".pdf,.docx,.txt,.md,.csv,.xlsx,.json,.html,image/png,image/jpeg,image/webp,image/gif" class="hidden">
+      <input type="file" id="taskFileInput" multiple accept=".pdf,.docx,.txt,.md,.csv,.tsv,.xlsx,.xlsm,.xltx,.xls,.ods,.json,.html,image/png,image/jpeg,image/webp,image/gif" class="hidden">
       <ul class="files" id="taskFileList"></ul>
 
       <details class="more">
@@ -375,9 +375,9 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
         <label>Documents and design screenshots</label>
         <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add files">
           <strong>Drop files here</strong> or click to choose<br>
-          <span style="font-size:12px">PDF, Word (.docx), TXT, MD, CSV, and PNG/JPG/WEBP screenshots</span>
+          <span style="font-size:12px">PDF, Word (.docx), Excel (.xlsx/.xlsm), CSV, TXT, MD, and PNG/JPG/WEBP screenshots</span>
         </div>
-        <input type="file" id="fileInput" multiple accept=".pdf,.docx,.txt,.md,.csv,.json,.html,image/png,image/jpeg,image/webp,image/gif" class="hidden">
+        <input type="file" id="fileInput" multiple accept=".pdf,.docx,.txt,.md,.csv,.tsv,.xlsx,.xlsm,.xltx,.xls,.ods,.json,.html,image/png,image/jpeg,image/webp,image/gif" class="hidden">
         <ul class="files" id="fileList"></ul>
 
         <label class="check"><input type="checkbox" id="gExplore" checked> Also look at the live app (logs in and reads the module's pages)</label>
@@ -875,12 +875,16 @@ function readFile(file) {
     r.readAsDataURL(file);
   });
 }
+// Old binary Excel and OpenDocument sheets cannot be read on the server: say how to fix it right away.
+function legacySheetMsg(f) {
+  return /\.(xls|xlsb|ods|numbers)$/i.test(f.name) ? `${f.name}: old .xls/.ods spreadsheets can't be read. Open it in Excel, choose Save As → Excel Workbook (.xlsx), and upload that.` : "";
+}
 async function addFiles(list) {
   $("genMsg").classList.remove("err-msg");
   $("genMsg").textContent = "";
   for (const f of list) {
-    if (f.type.startsWith("image/") && f.size > MAX_IMAGE) {
-      $("genMsg").textContent = `${f.name} is over 5 MB; resize or crop it.`;
+    if (legacySheetMsg(f) || (f.type.startsWith("image/") && f.size > MAX_IMAGE)) {
+      $("genMsg").textContent = legacySheetMsg(f) || `${f.name} is over 5 MB; resize or crop it.`;
       $("genMsg").classList.add("err-msg");
       continue;
     }
@@ -926,8 +930,8 @@ async function addTaskFiles(list) {
   $("formMsg").textContent = "";
   for (const f of list) {
     const total = taskUploads.reduce((n, u) => n + u.size, 0) + f.size;
-    if ((f.type.startsWith("image/") && f.size > MAX_IMAGE) || total > MAX_TASK_TOTAL) {
-      $("formMsg").textContent = f.type.startsWith("image/") && f.size > MAX_IMAGE ? `${f.name} is over 5 MB; resize or crop it.` : `${f.name} not added: documents are limited to 30 MB in total.`;
+    if (legacySheetMsg(f) || (f.type.startsWith("image/") && f.size > MAX_IMAGE) || total > MAX_TASK_TOTAL) {
+      $("formMsg").textContent = legacySheetMsg(f) || (f.type.startsWith("image/") && f.size > MAX_IMAGE ? `${f.name} is over 5 MB; resize or crop it.` : `${f.name} not added: documents are limited to 30 MB in total.`);
       $("formMsg").classList.add("err-msg");
       continue;
     }

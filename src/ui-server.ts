@@ -9,6 +9,7 @@ import { executeSuite, executeTask, showBrowser, type RunEvent, type TaskInput }
 import { exportShareable, shareName } from "./report.js";
 import { suiteXlsx, suiteXlsxName } from "./suite-excel.js";
 import { readCaseList } from "./case-import.js";
+import { isLegacySpreadsheet, isSpreadsheet } from "./spreadsheet.js";
 import { generateSuite, listSuites, loadSuite, suiteCsv, toBlocks, type Suite, type Upload } from "./suites.js";
 import { deleteTask, fieldsToTestData, listTasks, loadTask, loadTaskDocuments, rememberRun, taskFilesDir } from "./tasks.js";
 
@@ -252,14 +253,18 @@ function parseUploads(value: unknown): Upload[] {
 /** Run a written workflow; when it passes, remember it (or refresh the saved task it came from). */
 function startTaskJob(input: TaskInput, savedTaskId?: string): Job {
   const id = `${input.panel}-task-${stamp()}`;
-  const caseFile = input.documents?.find((d) => /.(csv|xlsx)$/i.test(d.name));
+  const caseFile = input.documents?.find((d) => isSpreadsheet(d.name, d.type) || isLegacySpreadsheet(d.name, d.type));
   if (caseFile) {
     // A test-case list is run case by case (own browser session and turn budget each) with one combined
     // report; as one task, every case shares a single budget and only the first ~20 get done.
     return startJob("run", id, async (job) => {
-      const cases = await readCaseList(caseFile).catch(() => null);
       const hooks = { onEvent: (e: RunEvent) => publish(job, e), signal: job.controller.signal };
+      const cases = await readCaseList(caseFile).catch((e: Error) => {
+        publish(job, { type: "status", text: `Could not read test cases from ${caseFile.name}: ${e.message}` });
+        return null;
+      });
       if (!cases) {
+        publish(job, { type: "status", text: `${caseFile.name} has no test-case columns (ID/Title plus Steps or Expected Result); using it as a reference document.` });
         await executeTask(input, hooks, id);
         return;
       }
@@ -434,6 +439,9 @@ const TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
   ".md": "text/plain; charset=utf-8",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+  ".tsv": "text/tab-separated-values; charset=utf-8",
 };
 
 /** Serve a file from inside `root`, refusing anything that escapes it. `rel` is already URL-decoded. */

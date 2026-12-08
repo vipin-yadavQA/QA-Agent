@@ -1,131 +1,112 @@
-import path from "node:path";
-import ExcelJS from "exceljs";
 import { CASE_TYPES, type ManualCase, type Upload } from "./suites.js";
+import { isLegacySpreadsheet, isSpreadsheet, readSpreadsheet, UnsupportedSpreadsheet } from "./spreadsheet.js";
 
 /**
- * Reads a list of manual test cases from an uploaded CSV or Excel file: QA Agent's own CSV and Excel exports,
- * or any sheet with an ID column plus Steps or Expected Result columns. Lets a task that is given a test-case
- * list run it case by case (one browser session and turn budget per case) instead of as one long task.
+ * Reads a list of manual test cases from an uploaded spreadsheet (Excel .xlsx/.xlsm, CSV, TSV): QA Agent's own
+ * CSV and Excel exports, or any sheet with test-case columns (ID, Title/Scenario, Steps, Expected Result, ...).
+ * Lets a task that is given a test-case list run it case by case (one browser session and turn budget per case)
+ * instead of as one long task.
  */
 
 type Field = keyof Pick<ManualCase, "id" | "section" | "title" | "type" | "priority" | "preconditions" | "steps" | "testData" | "expected">;
 
+/** Header names seen in real test-case sheets, matched after lower-casing and stripping punctuation. */
 const HEADERS: [Field, RegExp][] = [
-  ["id", /^(tc|test ?case|case)? ?(id|#|no\.?|number)$/i],
-  ["section", /^(module|section|screen|feature|area)$/i],
-  ["title", /^(title|test ?case|test ?case ?title|scenario|summary|description)$/i],
-  ["type", /^(type|test ?type|category)$/i],
-  ["priority", /^(priority|severity)$/i],
-  ["preconditions", /^pre-?conditions?$/i],
-  ["steps", /^(steps|test ?steps|steps to (execute|reproduce))$/i],
-  ["testData", /^test ?data$/i],
-  ["expected", /^expected( result| outcome)?s?$/i],
+  ["id", /^((tc|test ?case|test|case|scenario)( ?(id|#|no|number|ref|key))|id|#|tc|tc ?no|sr ?no|s ?no|sl ?no|serial ?no)$/],
+  ["section", /^(module|sub ?module|section|screen|page|feature|area|component|functionality|test ?suite|suite)( ?name)?$/],
+  ["title", /^(title|test ?case|test ?case ?(title|name|description|summary)|test ?scenario|scenario|scenario ?description|summary|description|test ?description|test ?objective|objective|name)$/],
+  ["type", /^(type|test ?type|case ?type|category|test ?category)$/],
+  ["priority", /^(priority|severity|test ?priority)$/],
+  ["preconditions", /^(pre ?conditions?|pre ?requisites?|prerequisites?|setup)$/],
+  ["steps", /^((test ?)?steps?|steps? to (execute|reproduce|follow)|test ?procedure|procedure|actions?|test ?steps? ?description)$/],
+  ["testData", /^(test ?data|data|input ?data|inputs?|test ?inputs?)$/],
+  ["expected", /^(expected|expected ?(result|outcome|behaviou?r|output)s?|expected ?and ?actual)$/],
 ];
 
-/** The test cases in this file, or null when it is not a test-case list. */
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9#]+/g, " ").trim();
+
+/** The test cases in this file, or null when it is not a test-case list. Throws for .xls/.ods with a fix. */
 export async function readCaseList(u: Upload): Promise<ManualCase[] | null> {
-  const ext = path.extname(u.name).toLowerCase();
-  const bytes = Buffer.from(u.data, "base64");
-  let tables: { sheet?: string; rows: string[][] }[];
-  if (ext === ".csv" || u.type === "text/csv") tables = [{ rows: parseCsv(bytes.toString("utf8")) }];
-  else if (ext === ".xlsx") tables = await readWorkbook(bytes);
-  else return null;
+  if (isLegacySpreadsheet(u.name, u.type)) throw new UnsupportedSpreadsheet(u.name);
+  if (!isSpreadsheet(u.name, u.type)) return null;
+  const sheets = await readSpreadsheet(u.name, Buffer.from(u.data, "base64"), u.type);
 
   const cases: ManualCase[] = [];
-  // In QA Agent's Excel export each sheet is one section, while its Module column holds the module name.
-  for (const t of tables) cases.push(...casesFromTable(t.rows).map((c) => (t.sheet ? { ...c, section: t.sheet } : c)));
+  const multi = sheets.filter((s) => !s.hidden).length > 1;
+  for (const s of sheets) {
+    if (s.hidden) continue;
+    // In QA Agent's Excel export each sheet is one section, while its Module column holds the module name.
+    // In other workbooks a sheet name is still the best section when no section column exists.
+    const found = casesFromTable(s.rows);
+    cases.push(...found.map((c) => (c.section === "Imported" && multi ? { ...c, section: s.name } : c)));
+  }
+  // Ids must be unique across sheets: prefix repeats with the section.
+  const seen = new Map<string, number>();
+  for (const c of cases) {
+    const n = (seen.get(c.id) ?? 0) + 1;
+    seen.set(c.id, n);
+    if (n > 1) c.id = `${c.id}-${n}`;
+  }
   return cases.length ? cases : null;
 }
 
 function casesFromTable(rows: string[][]): ManualCase[] {
-  // The header row is the first one (of the first 5) that names an ID column and steps or expected results.
-  for (let h = 0; h < Math.min(rows.length, 5); h++) {
+  // The header row is the first one (of the first 15, so title rows and logos above it are fine) that names
+  // steps or expected results plus an ID or title column.
+  for (let h = 0; h < Math.min(rows.length, 15); h++) {
     const col = new Map<Field, number>();
     rows[h].forEach((name, i) => {
-      const hit = HEADERS.find(([, re]) => re.test(name.trim()));
-      if (hit && !col.has(hit[0])) col.set(hit[0], i);
+      const n = norm(name);
+      if (!n) return;
+      const hit = HEADERS.find(([f, re]) => re.test(n) && !col.has(f));
+      if (hit) col.set(hit[0], i);
     });
-    if (!col.has("id") || !(col.has("steps") || col.has("expected"))) continue;
+    if (!(col.has("steps") || col.has("expected")) || !(col.has("id") || col.has("title"))) continue;
 
     const get = (row: string[], f: Field) => (col.has(f) ? (row[col.get(f)!] ?? "").trim() : "");
-    return rows
-      .slice(h + 1)
-      .filter((row) => get(row, "id") && (get(row, "steps") || get(row, "expected") || get(row, "title")))
-      .map((row) => {
-        const type = get(row, "type").toLowerCase();
-        const priority = get(row, "priority").toLowerCase();
-        return {
-          id: get(row, "id"),
-          section: get(row, "section") || "Imported",
-          title: get(row, "title") || get(row, "id"),
-          type: (CASE_TYPES as readonly string[]).includes(type) ? (type as ManualCase["type"]) : "positive",
-          priority: /high|critical|p0|p1/.test(priority) ? "high" : /low|p3|p4/.test(priority) ? "low" : "medium",
-          preconditions: get(row, "preconditions"),
-          steps: splitSteps(get(row, "steps")),
-          testData: get(row, "testData"),
-          expected: get(row, "expected"),
-          source: "document",
-        };
-      });
+    const out: ManualCase[] = [];
+    let section = "";
+    let last: ManualCase | undefined;
+    for (const row of rows.slice(h + 1)) {
+      if (get(row, "section")) section = get(row, "section");
+      const id = get(row, "id");
+      const body = get(row, "steps") || get(row, "expected") || get(row, "title");
+      if (!body) continue;
+      // A row with no id and no title that only adds steps/expected text continues the case above it
+      // (sheets that put one step per row).
+      if (!id && !get(row, "title") && last) {
+        last.steps.push(...splitSteps(get(row, "steps")));
+        if (get(row, "expected")) last.expected = [last.expected, get(row, "expected")].filter(Boolean).join("\n");
+        continue;
+      }
+      if (/^(id|tc ?id|test ?case ?id)$/i.test(id)) continue; // repeated header row
+      const type = get(row, "type").toLowerCase();
+      const priority = get(row, "priority").toLowerCase();
+      last = {
+        id: id || `TC_${String(out.length + 1).padStart(3, "0")}`,
+        section: section || "Imported",
+        title: get(row, "title") || firstLine(get(row, "steps")) || id,
+        type: (CASE_TYPES.find((t) => type.includes(t)) ?? "positive") as ManualCase["type"],
+        priority: /high|critical|blocker|urgent|p0|p1/.test(priority) ? "high" : /low|minor|trivial|p3|p4/.test(priority) ? "low" : "medium",
+        preconditions: get(row, "preconditions"),
+        steps: splitSteps(get(row, "steps")),
+        testData: get(row, "testData"),
+        expected: get(row, "expected"),
+        source: "document",
+      };
+      out.push(last);
+    }
+    return out;
   }
   return [];
 }
 
-/** "1. Open X\n2. Click Y" -> ["Open X", "Click Y"]. */
-function splitSteps(text: string): string[] {
-  return text
-    .split(/\r?\n/)
-    .map((s) => s.replace(/^\s*(step\s*)?\d+[.)\-:]\s*/i, "").trim())
-    .filter(Boolean);
-}
+const firstLine = (s: string) => s.split(/\r?\n/)[0].replace(/^\s*(step\s*)?\d+[.)\-:]\s*/i, "").slice(0, 120);
 
-/** RFC 4180 CSV: quoted fields may contain commas, newlines and doubled quotes. */
-export function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = "";
-  let quoted = false;
-  const src = text.replace(/^﻿/, "");
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i];
-    if (quoted) {
-      if (ch === '"' && src[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (ch === '"') quoted = false;
-      else cell += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ",") {
-      row.push(cell);
-      cell = "";
-    } else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && src[i + 1] === "\n") i++;
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = "";
-    } else cell += ch;
-  }
-  if (cell || row.length) {
-    row.push(cell);
-    rows.push(row);
-  }
-  return rows.filter((r) => r.some((c) => c.trim()));
-}
-
-/** Every worksheet as rows of text (QA Agent's Excel export has one sheet per section, plus a Summary). */
-async function readWorkbook(bytes: Buffer): Promise<{ sheet: string; rows: string[][] }[]> {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(bytes as unknown as ArrayBuffer);
-  return wb.worksheets.map((ws) => {
-    const rows: string[][] = [];
-    ws.eachRow({ includeEmpty: false }, (r) => {
-      const cells: string[] = [];
-      r.eachCell({ includeEmpty: true }, (c, n) => {
-        cells[n - 1] = c.text ?? "";
-      });
-      rows.push(Array.from(cells, (c) => c ?? ""));
-    });
-    return { sheet: ws.name, rows };
-  });
+/** "1. Open X\n2. Click Y", "1) Open X 2) Click Y" or bullet lists -> ["Open X", "Click Y"]. */
+export function splitSteps(text: string): string[] {
+  let lines = text.split(/\r?\n/);
+  // Numbered steps written on one line: split before each "2." / "3)" that follows a space.
+  if (lines.length === 1 && /(^|\s)1[.)]\s/.test(text) && /\s2[.)]\s/.test(text)) lines = text.split(/\s(?=\d+[.)]\s)/);
+  return lines.map((s) => s.replace(/^\s*(?:(step\s*)?\d+[.)\-:]|[•\-*–·])\s*/i, "").trim()).filter(Boolean);
 }

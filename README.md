@@ -53,7 +53,7 @@ Then, in the app:
 
 1. **AI provider** (top right): pick a provider, paste the key, *Load models*, choose one, *Test connection*, *Save*.
 2. **Settings**: set each panel's URL, allowed hosts and test login.
-3. **Generate test cases**: upload the module's documents and screenshots, review the cases, export to Excel or run them.
+3. **Generate test cases**: upload the module's documents (PDF, Word, Excel .xlsx/.xlsm, CSV, TXT) and screenshots, review the cases, export to Excel or run them. An Excel or CSV test-case sheet uploaded with a task is run case by case.
 
 ---
 
@@ -122,6 +122,7 @@ src/
   ui-server.ts    web server and API for the browser UI
   suites.ts       test-case generation from documents and designs
   suite-excel.ts  Excel export
+  spreadsheet.ts  reads uploaded Excel / CSV / TSV files
   execute.ts      AI tester that drives the browser
   report.ts       discrepancy reports (HTML, PDF, CSV, JSON)
   tasks.ts        saved, rerunnable workflows

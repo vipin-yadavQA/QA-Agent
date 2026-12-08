@@ -5,6 +5,7 @@ import { z } from "zod";
 import { aiSettings, assertAiReady, generateStructured, modelLabel, type ImageType, type Part } from "./ai.js";
 import { config, usePanel, type Panel } from "./config.js";
 import { explore } from "./explore.js";
+import { isLegacySpreadsheet, isSpreadsheet, readSpreadsheet, sheetsToText } from "./spreadsheet.js";
 
 /**
  * Test suites generated from module documents and design screenshots, then reviewed and run from the UI.
@@ -126,11 +127,25 @@ export async function toBlocks(uploads: Upload[]): Promise<{ blocks: Part[]; use
       const { value } = await mammoth.extractRawText({ buffer: bytes });
       blocks.push({ type: "document", title, text: value });
       used.push(u);
-    } else if ([".txt", ".md", ".csv", ".json", ".html", ".htm"].includes(ext) || u.type.startsWith("text/")) {
+    } else if (isLegacySpreadsheet(u.name, u.type)) {
+      skipped.push(`${u.name} (old .xls/.xlsb or .ods spreadsheet; open it in Excel and "Save As" .xlsx, then upload again)`);
+    } else if (isSpreadsheet(u.name, u.type)) {
+      try {
+        const sheets = await readSpreadsheet(u.name, bytes, u.type);
+        if (!sheets.some((s) => s.rows.length)) {
+          skipped.push(`${u.name} (the spreadsheet has no data)`);
+          continue;
+        }
+        blocks.push({ type: "document", title, text: sheetsToText(u.name, sheets) });
+        used.push(u);
+      } catch (e) {
+        skipped.push(`${u.name} (${(e as Error).message})`);
+      }
+    } else if ([".txt", ".md", ".json", ".html", ".htm"].includes(ext) || u.type.startsWith("text/")) {
       blocks.push({ type: "document", title, text: bytes.toString("utf8") });
       used.push(u);
     } else {
-      skipped.push(`${u.name} (unsupported type; use PDF, DOCX, TXT, MD, CSV or PNG/JPG/WEBP)`);
+      skipped.push(`${u.name} (unsupported type; use PDF, DOCX, Excel (.xlsx/.xlsm), CSV, TXT, MD or PNG/JPG/WEBP)`);
     }
   }
   return { blocks, used, skipped };
