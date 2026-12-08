@@ -65,6 +65,11 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .right { display: grid; gap: 18px; align-content: start; min-width: 0; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid currentColor; text-transform: uppercase; white-space: nowrap; }
+.done-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--pass); background: color-mix(in srgb, var(--pass) 10%, transparent); }
+.done-banner.fail { border-color: var(--fail); background: color-mix(in srgb, var(--fail) 9%, transparent); }
+.done-banner.blocked { border-color: var(--blocked); background: color-mix(in srgb, var(--blocked) 10%, transparent); }
+.done-banner strong { font-size: 16px; }
+.done-banner .sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
 .st-idle { color: var(--muted); } .st-running { color: var(--info); } .st-pass { color: var(--pass); } .st-fail { color: var(--fail); } .st-blocked { color: var(--blocked); }
 .spinner { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -373,15 +378,19 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
 
   <div class="right">
     <section class="card" aria-labelledby="live-h">
+      <div class="done-banner hidden" id="doneBanner" role="status" aria-live="polite"></div>
       <div class="row">
         <h2 id="live-h" style="margin:0">Live run</h2>
         <span class="status-pill st-idle" id="pill">Idle</span>
       </div>
       <div class="screen" id="screen"><div class="empty">A Chrome window opens on this computer when a test runs.<br>Screenshots of each step appear here.</div></div>
       <div class="shot-caption" id="caption"></div>
-      <label for="emailTo" style="margin-top:12px">Email report to <span class="hint">optional, comma-separated; sent when the run finishes</span></label>
-      <input type="text" id="emailTo" autocomplete="off" placeholder="dev-team@company.com, lead@company.com">
-      <div class="note" id="emailNote"></div>
+      <label for="emailTo" style="margin-top:12px">Email report to <span class="hint">comma-separated; press Send, then run your test</span></label>
+      <div class="row" style="flex-wrap:nowrap;gap:8px">
+        <input type="text" id="emailTo" autocomplete="off" placeholder="dev-team@company.com, lead@company.com" style="flex:1;min-width:0">
+        <button type="button" class="primary" id="emailSend" style="flex:0 0 auto">Send</button>
+      </div>
+      <div class="note" id="emailNote" role="status"></div>
     </section>
 
     <section class="card result hidden" id="result" aria-live="polite"></section>
@@ -627,23 +636,77 @@ function shareButtons(dir) {
     <a class="dl" href="${base}?as=html" title="One HTML file with every screenshot inside; opens in any browser">⬇ HTML</a>`;
 }
 
+const FORM_RUN_KEY = "qa-agent-form-run";
+
+/** Empty the "Test a module" form (panel choice kept) so the next test starts clean. */
+function resetTaskForm() {
+  for (const f of FIELDS) $(f).value = "";
+  taskUploads = [];
+  renderTaskFiles();
+  $("formMsg").textContent = "";
+  $("formMsg").classList.remove("err-msg");
+  try { localStorage.removeItem(DRAFT); } catch {}
+}
+
+/** A run ended: show a clear Finished banner, reset the inputs, and get ready for the next test. */
+function finishRun(id, result, emailStatus) {
+  let fromForm = false;
+  try { fromForm = localStorage.getItem(FORM_RUN_KEY) === id; localStorage.removeItem(FORM_RUN_KEY); } catch {}
+  if (fromForm) resetTaskForm();
+  // The addresses were for this test; clear them (default recipients, if set up, come back).
+  setArmed("");
+  try { localStorage.removeItem(EMAIL_KEY); } catch {}
+  $("emailTo").value = mailState.defaultTo || "";
+  renderEmailNote();
+
+  const stopped = !result;
+  const status = result?.status || "blocked";
+  const n = result?.discrepancies?.length || 0;
+  const head = stopped ? "Ended without a result" : `Finished: ${status.toUpperCase()}`;
+  const sub = [
+    stopped ? "The test did not complete; see Steps for why." : n ? `${n} bug${n > 1 ? "s" : ""} found` : "No bugs found",
+    emailStatus,
+    fromForm ? "The form has been cleared for your next test." : "",
+  ].filter(Boolean).map(esc).join(" · ");
+  const b = $("doneBanner");
+  b.className = `done-banner ${stopped ? "blocked" : status}`;
+  b.innerHTML = `<div><strong>${stopped ? "■" : "✓"} ${esc(head)}</strong><div class="sub">${sub}</div></div>
+    <button type="button" class="primary" id="nextTest">Start next test</button>`;
+  $("nextTest").onclick = () => {
+    b.classList.add("hidden");
+    $("task-h").scrollIntoView({ behavior: "smooth" });
+    $("module").focus({ preventScroll: true });
+  };
+  if (!stopped) setPill(status);
+}
+
 function watch(id, resumed = false) {
   source?.close();
   $("timeline").dataset.fresh = "0";
   $("result").classList.add("hidden");
+  $("doneBanner").classList.add("hidden");
+  let lastResult = null;
+  let emailStatus = "";
   if (!resumed) $("screen").innerHTML = `<div class="empty">${browserVisible ? "Opening Chrome and logging in…" : "Starting the browser and logging in…"}</div>`;
   setRunning(true);
   $("stop").dataset.id = id;
+  runningJob = id;
+  renderEmailNote();
   source = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
   source.onmessage = (m) => {
     const e = JSON.parse(m.data);
     if (e.type === "shot") showShot(e);
-    else if (e.type === "result") { showResult(e); loadBugs(); }
-    else addStep(e);
+    else if (e.type === "result") { lastResult = e; showResult(e); loadBugs(); }
+    else {
+      if (e.type === "status" && /^(Report emailed to|Email failed|The report was not emailed)/.test(e.text)) emailStatus = e.text;
+      addStep(e);
+    }
   };
   source.addEventListener("end", () => {
     source.close();
     setRunning(false);
+    runningJob = null;
+    finishRun(id, lastResult, emailStatus);
     if ($("pill").textContent.toLowerCase().includes("running")) setPill("blocked");
     loadHistory();
     loadBugs();
@@ -718,7 +781,7 @@ $("form").addEventListener("submit", async (ev) => {
     panel: selectedPanel(), module: $("module").value, about: $("about").value,
     instructions: $("instructions").value, testData: $("testData").value, allowedActions: $("allowed").value,
     files: taskUploads.map(({ name, type, data }) => ({ name, type, data })),
-    emailTo: $("emailTo").value,
+    emailTo: emailForRun(),
   };
   if (!body.panel) { $("formMsg").textContent = "Pick a panel that is set up."; $("formMsg").classList.add("err-msg"); return; }
   $("run").disabled = true;
@@ -726,6 +789,7 @@ $("form").addEventListener("submit", async (ev) => {
     const res = await serverFetch("/api/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
+    try { localStorage.setItem(FORM_RUN_KEY, data.id); } catch {}
     watch(data.id);
   } catch (e) {
     $("formMsg").textContent = e.message;
@@ -1146,7 +1210,7 @@ async function runSelected() {
   if (!selected.size) { $("runSelMsg").textContent = "Tick the test cases to run first."; $("runSelMsg").classList.add("err-msg"); return; }
   const ids = currentSuite.cases.map((c) => c.id).filter((id) => selected.has(id));
   try {
-    const res = await serverFetch(`/api/suites/${encodeURIComponent(currentSuite.id)}/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseIds: ids, emailTo: $("emailTo").value }) });
+    const res = await serverFetch(`/api/suites/${encodeURIComponent(currentSuite.id)}/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseIds: ids, emailTo: emailForRun() }) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
     ids.forEach((id) => markCase(id, "queued"));
@@ -1273,7 +1337,7 @@ $("tasks").addEventListener("click", async (ev) => {
       const res = await serverFetch(`/api/tasks/${encodeURIComponent(task.id)}/run`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ fields, notes: card.querySelector(".tnotes").value, emailTo: $("emailTo").value }),
+        body: JSON.stringify({ fields, notes: card.querySelector(".tnotes").value, emailTo: emailForRun() }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
@@ -1304,25 +1368,72 @@ function mailBody() {
   return { host: $("mHost").value, port: $("mPort").value, secure: $("mSecure").checked, user: $("mUser").value,
     pass: $("mPass").value, from: $("mFrom").value, defaultTo: $("mTo").value };
 }
-function renderEmailNote() {
-  const has = $("emailTo").value.trim();
-  $("emailNote").textContent = !mailState.ready
-    ? (whoami.role === "admin" ? "Set up email first: Email button at the top right." : "Email is not set up on this QA Agent yet.")
-    : has ? "The PDF and HTML report will be emailed when the run finishes." : "";
-  $("emailNote").classList.toggle("err-msg", !mailState.ready && Boolean(has));
+// "Send" arms the addresses: the report goes to them when the running test (or the next one submitted) finishes.
+const ARMED_KEY = "qa-agent-email-armed";
+let armedTo = (() => { try { return localStorage.getItem(ARMED_KEY) || ""; } catch { return ""; } })();
+let runningJob = null;
+let sendAfterSetup = false;
+const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]{2,}$/;
+const emailList = (v) => v.split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean);
+
+function setArmed(v) {
+  armedTo = v;
+  try { v ? localStorage.setItem(ARMED_KEY, v) : localStorage.removeItem(ARMED_KEY); } catch {}
+  renderEmailNote();
+}
+/** Addresses to send with a run: only what was confirmed with Send. */
+function emailForRun() {
+  return armedTo;
+}
+function renderEmailNote(msg, err) {
+  const note = $("emailNote");
+  note.classList.toggle("err-msg", Boolean(err));
+  if (msg) { note.textContent = msg; return; }
+  if (armedTo) {
+    note.innerHTML = `✓ The report will be emailed to <strong>${esc(armedTo)}</strong> when ${runningJob ? "this test" : "the test you run next"} finishes.
+      <button type="button" class="ghost small" id="emailCancel">Stop emailing</button>`;
+    $("emailCancel").onclick = () => setArmed("");
+  } else {
+    const typed = $("emailTo").value.trim();
+    note.textContent = typed
+      ? "Press Send to email the report to these addresses when the test finishes."
+      : mailState.ready || whoami.role !== "admin" ? "" : "First send only: you will be asked once for the email account to send from.";
+  }
 }
 async function loadEmail() {
   try {
     mailState = await (await serverFetch("/api/email")).json();
     const saved = localStorage.getItem(EMAIL_KEY);
-    if (saved !== null) $("emailTo").value = saved;
+    if (armedTo) $("emailTo").value = armedTo;
+    else if (saved !== null) $("emailTo").value = saved;
     else if (mailState.defaultTo) $("emailTo").value = mailState.defaultTo;
   } catch {}
   renderEmailNote();
 }
 $("emailTo").addEventListener("input", () => {
   try { localStorage.setItem(EMAIL_KEY, $("emailTo").value); } catch {}
-  renderEmailNote();
+  if (!armedTo) renderEmailNote();
+});
+$("emailTo").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("emailSend").click(); } });
+$("emailSend").addEventListener("click", async () => {
+  const list = emailList($("emailTo").value);
+  if (!list.length) return renderEmailNote("Type at least one email address, then press Send.", true);
+  const bad = list.filter((e) => !EMAIL_RE.test(e));
+  if (bad.length) return renderEmailNote(`Not a valid email address: ${bad.join(", ")}`, true);
+  const to = list.join(", ");
+  if (!mailState.ready) {
+    if (whoami.role !== "admin") return renderEmailNote("Email is not set up on this QA Agent yet. Ask its owner to set it up (Email button).", true);
+    // One-time setup: open the sending-account form; after Save, this Send carries on by itself.
+    sendAfterSetup = true;
+    $("openMail").click();
+    return;
+  }
+  setArmed(to);
+  if (runningJob) {
+    try {
+      await aiPost(`/api/runs/${encodeURIComponent(runningJob)}/email`, { to });
+    } catch (e) { renderEmailNote(`Could not set up the email: ${e.message}`, true); }
+  }
 });
 $("openMail").addEventListener("click", async () => {
   let m;
@@ -1341,7 +1452,8 @@ $("openMail").addEventListener("click", async () => {
   mailMsg("");
   $("mailDlg").showModal();
 });
-$("closeMail").addEventListener("click", () => $("mailDlg").close());
+$("closeMail").addEventListener("click", () => { sendAfterSetup = false; $("mailDlg").close(); });
+$("mailDlg").addEventListener("cancel", () => { sendAfterSetup = false; });
 $("mPreset").addEventListener("change", () => {
   const p = MAIL_PRESETS[$("mPreset").value];
   if (!p) return;
@@ -1364,6 +1476,13 @@ $("mailForm").addEventListener("submit", async (ev) => {
     $("mPass").value = "";
     $("mPassHint").textContent = m.hasPassword ? "saved; leave empty to keep it" : "";
     mailMsg("Saved. Reports can now be emailed.");
+    if (sendAfterSetup) {
+      sendAfterSetup = false;
+      await loadEmail();
+      $("mailDlg").close();
+      $("emailSend").click();
+      return;
+    }
     if (!$("emailTo").value.trim() && m.defaultTo) { $("emailTo").value = m.defaultTo; try { localStorage.setItem(EMAIL_KEY, m.defaultTo); } catch {} }
     await loadEmail();
   } catch (e) { mailMsg(e.message, true); }

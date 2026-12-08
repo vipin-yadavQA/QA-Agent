@@ -172,10 +172,16 @@ function finish(job: Job) {
 function startJob(kind: Job["kind"], id: string, work: (job: Job) => Promise<unknown>, emailTo: string[] = []): Job {
   if (active) throw Object.assign(new Error("Something is already running. Stop it or wait for it to finish."), { status: 409 });
   assertAiReady();
-  if (emailTo.length && !mailReady()) throw new Error("Email is not set up yet: open Settings → Email, or clear the \"Email report to\" box.");
   const job: Job = { id, kind, events: [], listeners: new Set(), controller: new AbortController(), done: false, emailTo };
   jobs.set(id, job);
   active = job;
+  // Email problems never stop a test from running; say up front if the report cannot be sent.
+  if (emailTo.length) {
+    publish(job, {
+      type: "status",
+      text: mailReady() ? `The report will be emailed to ${emailTo.join(", ")} when the test finishes.` : "Email is not set up (Email button, top right), so the report will not be emailed.",
+    });
+  }
   work(job)
     .catch((e: Error) => {
       const msg = job.controller.signal.aborted ? "Stopped." : `Failed: ${e.message.split("\n")[0]}`;
@@ -186,9 +192,13 @@ function startJob(kind: Job["kind"], id: string, work: (job: Job) => Promise<unk
   return job;
 }
 
-/** After a run, email its report (partial reports of stopped runs included) to the addresses given at start. */
+/** After a run, email its report (partial reports of stopped runs included) to the addresses given for it. */
 async function emailReport(job: Job) {
   if (!job.emailTo?.length) return;
+  if (!mailReady()) {
+    publish(job, { type: "status", text: "The report was not emailed: email is not set up (Email button, top right)." });
+    return;
+  }
   const result = [...job.events].reverse().find((e) => e.type === "result") as { report?: string } | undefined;
   if (!result?.report) {
     publish(job, { type: "status", text: "No report was written, so nothing was emailed." });
@@ -707,6 +717,21 @@ const server = http.createServer(async (req, res) => {
         job.listeners.add(res);
         req.on("close", () => job.listeners.delete(res));
         return;
+      }
+      // Email this run's report: when it finishes, or right away if it already has.
+      if (req.method === "POST" && parts[3] === "email") {
+        if (job.kind !== "run") return send(res, 400, { error: "Only test runs have a report to email." });
+        const to = parseEmails((await readJson(req)).to);
+        if (!to.length) return send(res, 400, { error: "Enter at least one email address." });
+        if (!mailReady()) return send(res, 400, { error: "Email is not set up yet: click the Email button at the top right." });
+        if (!job.done) {
+          job.emailTo = to;
+          publish(job, { type: "status", text: `The report will be emailed to ${to.join(", ")} when the test finishes.` });
+          return send(res, 200, { message: `Will email the report to ${to.join(", ")} when the test finishes.`, queued: true });
+        }
+        const result = [...job.events].reverse().find((e) => e.type === "result") as { report?: string } | undefined;
+        if (!result?.report) return send(res, 400, { error: "This run wrote no report." });
+        return send(res, 200, { message: await sendReportEmail(path.join(config.paths.reports, path.dirname(result.report)), to) });
       }
       if (req.method === "POST" && parts[3] === "stop") {
         job.controller.abort();
