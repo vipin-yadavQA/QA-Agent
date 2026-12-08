@@ -550,9 +550,7 @@ async function loadPanels() {
   $("aiBanner").classList.toggle("hidden", ai.ready !== false);
   browserVisible = data.browserVisible !== false;
   const empty = $("screen").querySelector(".empty");
-  if (empty && !data.active) empty.innerHTML = browserVisible
-    ? "A Chrome window opens on this computer when a test runs.<br>Screenshots of each step appear here."
-    : "The test browser runs hidden on the server.<br>Screenshots of each step appear here.";
+  if (empty && !data.active) empty.innerHTML = idleText();
   const draft = loadDraft();
   $("panels").innerHTML = data.panels.map((p) => {
     const ready = Boolean(p.baseUrl && p.hasLogin);
@@ -611,6 +609,15 @@ function addStep(e) {
   tl.scrollTop = tl.scrollHeight;
 }
 
+const idleText = () => browserVisible
+  ? "A Chrome window opens on this computer when a test runs.<br>Screenshots of each step appear here."
+  : "The test browser runs hidden on the server.<br>Screenshots of each step appear here.";
+/** Empty the live screen, as it is before any run (the last screenshot stays in the report). */
+function clearScreen() {
+  $("screen").innerHTML = `<div class="empty">${idleText()}</div>`;
+  $("caption").textContent = "";
+}
+
 function showShot(e) {
   $("screen").innerHTML = `<a href="${fileUrl(e.file)}" target="_blank" rel="noopener"><img src="${fileUrl(e.file)}" alt="${esc(e.label)}"></a>`;
   $("caption").textContent = `${e.label} · ${time(e.at)}`;
@@ -653,6 +660,7 @@ function finishRun(id, result, emailStatus) {
   let fromForm = false;
   try { fromForm = localStorage.getItem(FORM_RUN_KEY) === id; localStorage.removeItem(FORM_RUN_KEY); } catch {}
   if (fromForm) resetTaskForm();
+  clearScreen();
   // The addresses were for this test; clear them (default recipients, if set up, come back).
   setArmed("");
   try { localStorage.removeItem(EMAIL_KEY); } catch {}
