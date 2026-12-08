@@ -188,6 +188,7 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
     <button type="button" class="ghost hidden" id="shareBtn" title="Copy the link teammates use">Share link</button>
     <button type="button" class="ghost" id="openAi">AI provider</button>
     <button type="button" class="ghost" id="openSettings">Settings</button>
+    <button type="button" class="ghost" id="openMail">Email</button>
     <button type="button" class="ghost hidden" id="signOut">Sign out</button>
   </div>
 </header>
@@ -279,6 +280,50 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
   </form>
 </dialog>
 
+<dialog id="mailDlg" aria-labelledby="mail-h">
+  <form id="mailForm" method="dialog">
+    <div class="dlg-head">
+      <h2 id="mail-h">Email reports</h2>
+      <button type="button" class="ghost small" id="closeMail" aria-label="Close">Close</button>
+    </div>
+    <div class="dlg-body">
+      <label for="mPreset">Email provider</label>
+      <select id="mPreset">
+        <option value="gmail">Gmail / Google Workspace</option>
+        <option value="outlook">Outlook / Microsoft 365</option>
+        <option value="zoho">Zoho Mail</option>
+        <option value="custom">Other SMTP server</option>
+      </select>
+      <div class="grid2">
+        <div>
+          <label for="mHost">SMTP server</label>
+          <input type="text" id="mHost" autocomplete="off" placeholder="smtp.gmail.com">
+        </div>
+        <div>
+          <label for="mPort">Port</label>
+          <input type="text" id="mPort" inputmode="numeric" placeholder="587">
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="mSecure"> Use SSL from the start (port 465)</label>
+      <label for="mUser">Username <span class="hint">usually the sending email address</span></label>
+      <input type="text" id="mUser" autocomplete="off">
+      <label for="mPass">Password <span class="hint" id="mPassHint"></span></label>
+      <input type="password" id="mPass" autocomplete="new-password">
+      <div class="note">Gmail and Outlook need an <strong>app password</strong> (Google account → Security → App passwords), not your normal password.</div>
+      <label for="mFrom">From <span class="hint">optional, e.g. QA Agent &lt;qa@company.com&gt;</span></label>
+      <input type="text" id="mFrom" autocomplete="off">
+      <label for="mTo">Default recipients <span class="hint">comma-separated; pre-filled for every run</span></label>
+      <input type="text" id="mTo" autocomplete="off" placeholder="dev-team@company.com, lead@company.com">
+      <div class="note">Saved only on this computer, in the .env file. The password is never shown again.</div>
+      <div class="actions">
+        <button type="button" class="ghost" id="mTest">Send test email</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+      <div class="note" id="mailMsg" role="status"></div>
+    </div>
+  </form>
+</dialog>
+
 <div class="offline hidden" id="aiBanner" role="alert" style="background:var(--blocked)">
   <strong>No AI provider set up.</strong> Open <strong>AI provider</strong> at the top right, choose a provider and model, and save.
 </div>
@@ -334,6 +379,9 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
       </div>
       <div class="screen" id="screen"><div class="empty">A Chrome window opens on this computer when a test runs.<br>Screenshots of each step appear here.</div></div>
       <div class="shot-caption" id="caption"></div>
+      <label for="emailTo" style="margin-top:12px">Email report to <span class="hint">optional, comma-separated; sent when the run finishes</span></label>
+      <input type="text" id="emailTo" autocomplete="off" placeholder="dev-team@company.com, lead@company.com">
+      <div class="note" id="emailNote"></div>
     </section>
 
     <section class="card result hidden" id="result" aria-live="polite"></section>
@@ -652,7 +700,8 @@ async function loadHistory() {
           <td><span class="status-pill st-${esc(String(r.status).split(" ")[0])}">${esc(r.status)}</span></td><td>${esc(r.discrepancies)}</td>
           <td class="nowrap"><a href="${fileUrl(r.report)}" target="_blank" rel="noopener">Report</a>${r.log ? ` · <a href="${fileUrl(r.log)}" target="_blank" rel="noopener">Log</a>` : ""}
             · <a href="/api/reports/${encodeURIComponent(r.id)}/download?as=pdf" title="Download PDF to share">PDF</a>
-            · <a href="/api/reports/${encodeURIComponent(r.id)}/download?as=html" title="Download single-file HTML to share">HTML</a></td></tr>`).join("")
+            · <a href="/api/reports/${encodeURIComponent(r.id)}/download?as=html" title="Download single-file HTML to share">HTML</a>
+            · <a href="#" class="mail-report" data-id="${esc(r.id)}" title="Email this report">Email</a></td></tr>`).join("")
       : `<tr><td colspan="6" class="muted">No runs yet.</td></tr>`;
   } catch {
     $("history").innerHTML = `<tr><td colspan="6" class="muted">Could not load history.</td></tr>`;
@@ -669,6 +718,7 @@ $("form").addEventListener("submit", async (ev) => {
     panel: selectedPanel(), module: $("module").value, about: $("about").value,
     instructions: $("instructions").value, testData: $("testData").value, allowedActions: $("allowed").value,
     files: taskUploads.map(({ name, type, data }) => ({ name, type, data })),
+    emailTo: $("emailTo").value,
   };
   if (!body.panel) { $("formMsg").textContent = "Pick a panel that is set up."; $("formMsg").classList.add("err-msg"); return; }
   $("run").disabled = true;
@@ -1096,7 +1146,7 @@ async function runSelected() {
   if (!selected.size) { $("runSelMsg").textContent = "Tick the test cases to run first."; $("runSelMsg").classList.add("err-msg"); return; }
   const ids = currentSuite.cases.map((c) => c.id).filter((id) => selected.has(id));
   try {
-    const res = await serverFetch(`/api/suites/${encodeURIComponent(currentSuite.id)}/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseIds: ids }) });
+    const res = await serverFetch(`/api/suites/${encodeURIComponent(currentSuite.id)}/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseIds: ids, emailTo: $("emailTo").value }) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
     ids.forEach((id) => markCase(id, "queued"));
@@ -1223,7 +1273,7 @@ $("tasks").addEventListener("click", async (ev) => {
       const res = await serverFetch(`/api/tasks/${encodeURIComponent(task.id)}/run`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ fields, notes: card.querySelector(".tnotes").value }),
+        body: JSON.stringify({ fields, notes: card.querySelector(".tnotes").value, emailTo: $("emailTo").value }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
@@ -1236,6 +1286,108 @@ $("tasks").addEventListener("click", async (ev) => {
   }
 });
 
+// ---------------- Email reports ----------------
+const MAIL_PRESETS = {
+  gmail: { host: "smtp.gmail.com", port: 587, secure: false },
+  outlook: { host: "smtp.office365.com", port: 587, secure: false },
+  zoho: { host: "smtp.zoho.in", port: 465, secure: true },
+  custom: null,
+};
+const EMAIL_KEY = "qa-agent-email-to";
+let mailState = { ready: false, defaultTo: "" };
+
+function mailMsg(text, err) {
+  $("mailMsg").textContent = text;
+  $("mailMsg").classList.toggle("err-msg", Boolean(err));
+}
+function mailBody() {
+  return { host: $("mHost").value, port: $("mPort").value, secure: $("mSecure").checked, user: $("mUser").value,
+    pass: $("mPass").value, from: $("mFrom").value, defaultTo: $("mTo").value };
+}
+function renderEmailNote() {
+  const has = $("emailTo").value.trim();
+  $("emailNote").textContent = !mailState.ready
+    ? (whoami.role === "admin" ? "Set up email first: Email button at the top right." : "Email is not set up on this QA Agent yet.")
+    : has ? "The PDF and HTML report will be emailed when the run finishes." : "";
+  $("emailNote").classList.toggle("err-msg", !mailState.ready && Boolean(has));
+}
+async function loadEmail() {
+  try {
+    mailState = await (await serverFetch("/api/email")).json();
+    const saved = localStorage.getItem(EMAIL_KEY);
+    if (saved !== null) $("emailTo").value = saved;
+    else if (mailState.defaultTo) $("emailTo").value = mailState.defaultTo;
+  } catch {}
+  renderEmailNote();
+}
+$("emailTo").addEventListener("input", () => {
+  try { localStorage.setItem(EMAIL_KEY, $("emailTo").value); } catch {}
+  renderEmailNote();
+});
+$("openMail").addEventListener("click", async () => {
+  let m;
+  try { m = await (await serverFetch("/api/settings/email")).json(); } catch (e) { $("meta").textContent = e.message; return; }
+  const preset = Object.entries(MAIL_PRESETS).find(([, p]) => p && p.host === m.host)?.[0] || (m.host ? "custom" : "gmail");
+  $("mPreset").value = preset;
+  const p = MAIL_PRESETS[preset];
+  $("mHost").value = m.host || p?.host || "";
+  $("mPort").value = m.host ? m.port : p?.port || 587;
+  $("mSecure").checked = m.host ? m.secure : Boolean(p?.secure);
+  $("mUser").value = m.user || "";
+  $("mPass").value = "";
+  $("mPassHint").textContent = m.hasPassword ? "saved; leave empty to keep it" : "";
+  $("mFrom").value = m.from || "";
+  $("mTo").value = m.defaultTo || "";
+  mailMsg("");
+  $("mailDlg").showModal();
+});
+$("closeMail").addEventListener("click", () => $("mailDlg").close());
+$("mPreset").addEventListener("change", () => {
+  const p = MAIL_PRESETS[$("mPreset").value];
+  if (!p) return;
+  $("mHost").value = p.host;
+  $("mPort").value = p.port;
+  $("mSecure").checked = p.secure;
+});
+$("mPort").addEventListener("change", () => { if ($("mPort").value === "465") $("mSecure").checked = true; if ($("mPort").value === "587") $("mSecure").checked = false; });
+$("mTest").addEventListener("click", async () => {
+  const to = window.prompt("Send a test email to:", $("mTo").value.split(/[,;\s]+/)[0] || $("mUser").value);
+  if (!to) return;
+  mailMsg("Sending test email…");
+  try { mailMsg((await aiPost("/api/settings/email/test", { ...mailBody(), to })).message); } catch (e) { mailMsg(e.message, true); }
+});
+$("mailForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  mailMsg("Saving…");
+  try {
+    const m = await aiPost("/api/settings/email", mailBody());
+    $("mPass").value = "";
+    $("mPassHint").textContent = m.hasPassword ? "saved; leave empty to keep it" : "";
+    mailMsg("Saved. Reports can now be emailed.");
+    if (!$("emailTo").value.trim() && m.defaultTo) { $("emailTo").value = m.defaultTo; try { localStorage.setItem(EMAIL_KEY, m.defaultTo); } catch {} }
+    await loadEmail();
+  } catch (e) { mailMsg(e.message, true); }
+});
+$("history").addEventListener("click", async (ev) => {
+  const a = ev.target.closest(".mail-report");
+  if (!a) return;
+  ev.preventDefault();
+  if (!mailState.ready) { alert(whoami.role === "admin" ? "Set up email first: Email button at the top right." : "Email is not set up on this QA Agent yet."); return; }
+  const to = window.prompt("Email this report to (comma-separated):", $("emailTo").value || mailState.defaultTo);
+  if (!to) return;
+  const label = a.textContent;
+  a.textContent = "Sending…";
+  try {
+    const r = await aiPost(`/api/reports/${encodeURIComponent(a.dataset.id)}/email`, { to });
+    a.textContent = "Sent ✓";
+    a.title = r.message;
+  } catch (e) {
+    a.textContent = label;
+    alert(`Email failed: ${e.message}`);
+  }
+  setTimeout(() => { if (a.isConnected && a.textContent === "Sent ✓") a.textContent = label; }, 4000);
+});
+
 // ---------------- Who is using it ----------------
 async function loadWhoami() {
   try {
@@ -1244,6 +1396,8 @@ async function loadWhoami() {
     renderTasks();
     $("openSettings").classList.toggle("hidden", me.role !== "admin");
     $("openAi").classList.toggle("hidden", me.role !== "admin");
+    $("openMail").classList.toggle("hidden", me.role !== "admin");
+    renderEmailNote();
     $("signOut").classList.toggle("hidden", me.local);
     const url = me.shareUrls?.[0];
     $("shareBtn").classList.toggle("hidden", !url);
@@ -1266,6 +1420,7 @@ $("signOut").addEventListener("click", async () => {
 });
 
 loadWhoami();
+loadEmail();
 renderExamples();
 loadPanels().catch(() => { $("meta").textContent = "Cannot reach the QA agent. Start it with the QA Agent launcher."; });
 loadHistory();

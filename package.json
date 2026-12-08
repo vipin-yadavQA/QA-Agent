@@ -21,6 +21,7 @@
     "dotenv": "^16.4.5",
     "exceljs": "^4.4.0",
     "mammoth": "1.9.0",
+    "nodemailer": "^7.0.13",
     "unpdf": "^2.2.3",
     "yaml": "^2.5.0",
     "zod": "^4.6.5"
@@ -28,6 +29,7 @@
   "devDependencies": {
     "@playwright/test": "^1.49.0",
     "@types/node": "^22.0.0",
+    "@types/nodemailer": "^8.0.2",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0"
   }

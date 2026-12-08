@@ -171,7 +171,7 @@ export function writeSharedEnv(values: Record<string, string>) {
   const added = [...pending].filter(([, v]) => v !== "");
   if (added.length) {
     while (out.length && out[out.length - 1].trim() === "") out.pop();
-    out.push("", "# AI provider, set from the QA Agent UI", ...added.map(([k, v]) => `${k}=${envValue(v)}`));
+    out.push("", "# Set from the QA Agent UI", ...added.map(([k, v]) => `${k}=${envValue(v)}`));
   }
   fs.mkdirSync(path.dirname(sharedEnvFile), { recursive: true });
   fs.writeFileSync(sharedEnvFile, out.join("\n").replace(/\n*$/, "\n"), "utf8");

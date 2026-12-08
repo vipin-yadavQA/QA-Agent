@@ -10,6 +10,7 @@ import { exportShareable, shareName } from "./report.js";
 import { suiteXlsx, suiteXlsxName } from "./suite-excel.js";
 import { readCaseList } from "./case-import.js";
 import { isLegacySpreadsheet, isSpreadsheet } from "./spreadsheet.js";
+import { mailReady, mailSettings, parseEmails, sendReportEmail, sendTestMail, type MailSettings } from "./mailer.js";
 import { generateSuite, listSuites, loadSuite, suiteCsv, toBlocks, type Suite, type Upload } from "./suites.js";
 import { deleteTask, fieldsToTestData, listTasks, loadTask, loadTaskDocuments, rememberRun, taskFilesDir } from "./tasks.js";
 
@@ -128,6 +129,8 @@ interface Job {
   listeners: Set<http.ServerResponse>;
   controller: AbortController;
   done: boolean;
+  /** Email the finished run's report to these addresses. */
+  emailTo?: string[];
 }
 const jobs = new Map<string, Job>();
 let active: Job | undefined;
@@ -166,10 +169,11 @@ function finish(job: Job) {
 }
 
 /** Start a background job; only one job (run or generation) at a time, since runs drive a visible browser. */
-function startJob(kind: Job["kind"], id: string, work: (job: Job) => Promise<unknown>): Job {
+function startJob(kind: Job["kind"], id: string, work: (job: Job) => Promise<unknown>, emailTo: string[] = []): Job {
   if (active) throw Object.assign(new Error("Something is already running. Stop it or wait for it to finish."), { status: 409 });
   assertAiReady();
-  const job: Job = { id, kind, events: [], listeners: new Set(), controller: new AbortController(), done: false };
+  if (emailTo.length && !mailReady()) throw new Error("Email is not set up yet: open Settings → Email, or clear the \"Email report to\" box.");
+  const job: Job = { id, kind, events: [], listeners: new Set(), controller: new AbortController(), done: false, emailTo };
   jobs.set(id, job);
   active = job;
   work(job)
@@ -177,8 +181,52 @@ function startJob(kind: Job["kind"], id: string, work: (job: Job) => Promise<unk
       const msg = job.controller.signal.aborted ? "Stopped." : `Failed: ${e.message.split("\n")[0]}`;
       publish(job, { type: "status", text: msg });
     })
+    .then(() => emailReport(job))
     .finally(() => finish(job));
   return job;
+}
+
+/** After a run, email its report (partial reports of stopped runs included) to the addresses given at start. */
+async function emailReport(job: Job) {
+  if (!job.emailTo?.length) return;
+  const result = [...job.events].reverse().find((e) => e.type === "result") as { report?: string } | undefined;
+  if (!result?.report) {
+    publish(job, { type: "status", text: "No report was written, so nothing was emailed." });
+    return;
+  }
+  publish(job, { type: "status", text: `Emailing the report to ${job.emailTo.join(", ")}…` });
+  try {
+    publish(job, { type: "status", text: await sendReportEmail(path.join(config.paths.reports, path.dirname(result.report)), job.emailTo) });
+  } catch (e) {
+    publish(job, { type: "status", text: `Email failed: ${(e as Error).message}` });
+  }
+}
+
+/** Mail settings as shown in Settings; the password itself is never sent back. */
+function publicMail(s: MailSettings) {
+  return { host: s.host, port: s.port, secure: s.secure, user: s.user, from: s.from, defaultTo: s.defaultTo.join(", "), hasPassword: Boolean(s.pass), ready: mailReady(s) };
+}
+
+/** Mail settings from the Settings form; a blank password keeps the saved one for the same server and user. */
+function mailFromBody(b: Record<string, unknown>): MailSettings {
+  const saved = mailSettings();
+  const host = String(b.host ?? "").trim();
+  if (!host || /[\s/]/.test(host)) throw new Error("Enter the SMTP server name, e.g. smtp.gmail.com");
+  const port = Number(b.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Enter the SMTP port (usually 587, or 465 for SSL)");
+  const user = String(b.user ?? "").trim();
+  const typed = String(b.pass ?? "");
+  const from = String(b.from ?? "").trim();
+  if (from && !/@/.test(from)) throw new Error('"From" must contain an email address, e.g. QA Agent <qa@company.com>');
+  return {
+    host,
+    port,
+    secure: Boolean(b.secure),
+    user,
+    pass: typed || (host === saved.host && user === saved.user ? saved.pass : ""),
+    from,
+    defaultTo: parseEmails(b.defaultTo),
+  };
 }
 
 const stamp = () => new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -240,7 +288,7 @@ function startRun(body: Record<string, unknown>): Job {
     .map((s) => s.trim())
     .filter(Boolean);
   const documents = parseUploads(body.files);
-  return startTaskJob({ panel, module, about, instructions, testData, allowedActions, documents });
+  return startTaskJob({ panel, module, about, instructions, testData, allowedActions, documents }, undefined, parseEmails(body.emailTo));
 }
 
 /** Uploaded files from a request body, keeping only the expected fields. */
@@ -251,7 +299,7 @@ function parseUploads(value: unknown): Upload[] {
 }
 
 /** Run a written workflow; when it passes, remember it (or refresh the saved task it came from). */
-function startTaskJob(input: TaskInput, savedTaskId?: string): Job {
+function startTaskJob(input: TaskInput, savedTaskId?: string, emailTo: string[] = []): Job {
   const id = `${input.panel}-task-${stamp()}`;
   const caseFile = input.documents?.find((d) => isSpreadsheet(d.name, d.type) || isLegacySpreadsheet(d.name, d.type));
   if (caseFile) {
@@ -293,7 +341,7 @@ function startTaskJob(input: TaskInput, savedTaskId?: string): Job {
       });
       const docs = others.length ? (await toBlocks(others)).blocks : undefined;
       await executeSuite(suite, cases.map((c) => c.id), hooks, id, { docs, allowedActions: input.allowedActions });
-    });
+    }, emailTo);
   }
   console.log(`\n> run ${id}\n  ${input.module ? `${input.module}: ` : ""}${input.instructions.split("\n")[0]}${savedTaskId ? `  (saved task ${savedTaskId})` : ""}`);
   return startJob("run", id, async (job) => {
@@ -303,7 +351,7 @@ function startTaskJob(input: TaskInput, savedTaskId?: string): Job {
     if (task && result.status === "pass") {
       publish(job, { type: "status", text: created ? `Remembered as a saved task: "${task.name}". Rerun it any time with new data.` : `Saved task "${task.name}" updated with this run.` });
     }
-  });
+  }, emailTo);
 }
 
 async function startSavedTask(taskId: string, body: Record<string, unknown>): Promise<Job> {
@@ -326,6 +374,7 @@ async function startSavedTask(taskId: string, body: Record<string, unknown>): Pr
       documents: await loadTaskDocuments(task),
     },
     task.id,
+    parseEmails(body.emailTo),
   );
 }
 
@@ -357,7 +406,8 @@ async function startSuiteRun(suiteId: string, body: Record<string, unknown>): Pr
   if (!caseIds.length) throw new Error("Select at least one test case to run.");
   const id = `${suite.panel}-suite-${stamp()}`;
   console.log(`\n> run ${id}: ${suite.module}, ${caseIds.length} case(s)`);
-  return startJob("run", id, (job) => executeSuite(suite, caseIds, { onEvent: (e) => publish(job, e), signal: job.controller.signal }, id));
+  const emailTo = parseEmails(body.emailTo);
+  return startJob("run", id, (job) => executeSuite(suite, caseIds, { onEvent: (e) => publish(job, e), signal: job.controller.signal }, id), emailTo);
 }
 
 /** Summaries of past runs, newest first, read from each report's results.json. */
@@ -556,6 +606,26 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/settings/ai/test") {
       return send(res, 200, await testConnection(aiFromBody(await readJson(req))));
     }
+    // ---- Email (SMTP) settings (owner only, covered by the check above) ----
+    if (req.method === "GET" && url.pathname === "/api/settings/email") return send(res, 200, publicMail(mailSettings()));
+    if (req.method === "POST" && url.pathname === "/api/settings/email") {
+      const m = mailFromBody(await readJson(req));
+      writeSharedEnv({
+        SMTP_HOST: m.host,
+        SMTP_PORT: String(m.port),
+        SMTP_SECURE: String(m.secure),
+        SMTP_USER: m.user,
+        SMTP_PASS: m.pass,
+        MAIL_FROM: m.from,
+        REPORT_EMAILS: m.defaultTo.join(","),
+      });
+      console.log(`  email settings saved: ${m.host}:${m.port}`);
+      return send(res, 200, publicMail(mailSettings()));
+    }
+    if (req.method === "POST" && url.pathname === "/api/settings/email/test") {
+      const b = await readJson(req);
+      return send(res, 200, { message: await sendTestMail(mailFromBody(b), parseEmails(b.to)) });
+    }
     if (req.method === "POST" && parts[0] === "api" && parts[1] === "settings" && parts[2]) {
       const panel = parsePanel(parts[2]);
       if (active) return send(res, 409, { error: "Wait for the current run to finish before changing settings." });
@@ -572,6 +642,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/api/history") return send(res, 200, await history());
+    // Recipients pre-filled in the run form (everyone may see these; SMTP details stay owner-only).
+    if (req.method === "GET" && url.pathname === "/api/email") {
+      const m = mailSettings();
+      return send(res, 200, { ready: mailReady(m), defaultTo: m.defaultTo.join(", ") });
+    }
     if (req.method === "GET" && url.pathname === "/api/bugs") return send(res, 200, await bugs());
 
     // ---- Written workflow run ----
@@ -654,6 +729,16 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await fs.readFile(file), kind === "pdf" ? TYPES[".pdf"] : TYPES[".html"], {
         "content-disposition": `attachment; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`,
       });
+    }
+
+    // ---- Email any finished report ----
+    if (req.method === "POST" && parts[0] === "api" && parts[1] === "reports" && parts[2] && parts[3] === "email") {
+      if (!/^[\w.-]+$/.test(parts[2])) return send(res, 400, { error: "Bad report id" });
+      const outDir = path.join(config.paths.reports, parts[2]);
+      if (!(await fs.access(path.join(outDir, "results.json")).then(() => true, () => false))) return send(res, 404, { error: "This run has no report yet." });
+      const to = parseEmails((await readJson(req)).to);
+      if (!to.length) return send(res, 400, { error: "Enter at least one email address." });
+      return send(res, 200, { message: await sendReportEmail(outDir, to) });
     }
 
     if (req.method === "GET" && parts[0] === "reports") return serveFile(config.paths.reports, parts.slice(1).join("/"), res);

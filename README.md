@@ -17,6 +17,7 @@ provider, including free ones (Gemini, Groq, OpenRouter) and fully local models 
 | **Export to Excel** | Download the suite as a formatted workbook: a summary sheet plus one sheet per screen, with Actual Result and Pass / Fail / Blocked columns ready for manual execution. |
 | **Run tests in a real browser** | An AI tester opens Chromium, signs in to the right panel and works through the approved cases step by step. You can watch it live in the **Live run** panel. |
 | **Discrepancy reports** | Each run produces a report of what passed, what failed and why. Every step comes with a screenshot and its URL. Reports are shareable as PDF and as a single self-contained HTML file, with CSV and JSON for raw data. |
+| **Email reports** | Enter addresses in "Email report to" and the report is emailed when the run finishes: a summary of results and discrepancies in the message, with the PDF, single-file HTML and discrepancy CSV attached (very large runs send the CSV and evidence screenshots instead). Any past run can be emailed from Run history. Set up the SMTP server with the **Email** button. |
 | **Bugs found** | All failures across runs, collected in one list for triage. |
 | **Saved tasks** | Every workflow that passes is remembered, with its data as editable fields. Rerun it later with new data in one click. |
 | **Multiple panels** | Separate URLs and logins for different roles of the app under test (e.g. admin, buyer, supplier). |
@@ -125,6 +126,7 @@ src/
   spreadsheet.ts  reads uploaded Excel / CSV / TSV files
   execute.ts      AI tester that drives the browser
   report.ts       discrepancy reports (HTML, PDF, CSV, JSON)
+  mailer.ts       emails reports over SMTP
   tasks.ts        saved, rerunnable workflows
   ai.ts           provider-agnostic LLM layer (Anthropic + OpenAI-compatible)
   explore.ts      crawler and page snapshots
