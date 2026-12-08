@@ -698,7 +698,7 @@ function watch(id, resumed = false) {
     if (e.type === "shot") showShot(e);
     else if (e.type === "result") { lastResult = e; showResult(e); loadBugs(); }
     else {
-      if (e.type === "status" && /^(Report emailed to|Email failed|The report was not emailed)/.test(e.text)) emailStatus = e.text;
+      if (e.type === "status" && /^(Report emailed|Email failed|The report was not emailed)/.test(e.text)) emailStatus = e.text;
       addStep(e);
     }
   };

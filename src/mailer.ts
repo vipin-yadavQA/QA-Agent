@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import nodemailer from "nodemailer";
+import { config } from "./config.js";
 import { exportShareable, shareName, type RunReport } from "./report.js";
 
 /**
@@ -69,6 +70,38 @@ function transport(s: MailSettings) {
 
 const sender = (s: MailSettings) => s.from || `QA Agent <${s.user}>`;
 
+/**
+ * Hand one message to the SMTP server and record exactly what it answered, in .qa/mail.log (and the
+ * report's activity.log when given). "Sent" only means the server accepted it: any refused recipient is
+ * an error, and the server's own reply is kept so a message that never arrives can be traced.
+ */
+async function deliver(t: nodemailer.Transporter, s: MailSettings, msg: nodemailer.SendMailOptions, logFiles: string[] = []): Promise<string> {
+  const to = ([] as unknown[]).concat(msg.to ?? []).map(String);
+  const line = (text: string) => `[${new Date().toISOString().replace("T", " ").slice(0, 19)}] EMAIL    ${text}
+`;
+  const record = async (text: string) => {
+    console.log(`  email: ${text}`);
+    for (const f of [path.join(config.paths.data, ".qa", "mail.log"), ...logFiles]) {
+      await fs.mkdir(path.dirname(f), { recursive: true }).catch(() => {});
+      await fs.appendFile(f, line(text)).catch(() => {});
+    }
+  };
+  let info: { accepted?: unknown[]; rejected?: unknown[]; response?: string; messageId?: string };
+  try {
+    info = await t.sendMail({ ...msg, from: sender(s), replyTo: msg.replyTo ?? (s.user || undefined) });
+  } catch (e) {
+    const err = friendly(e as Error);
+    await record(`FAILED "${msg.subject}" to ${to.join(", ")}: ${err}`);
+    throw new Error(err);
+  }
+  const accepted = (info.accepted ?? []).map(String);
+  const rejected = (info.rejected ?? []).map(String);
+  await record(`"${msg.subject}" to ${to.join(", ")} via ${s.host}: accepted [${accepted.join(", ")}] rejected [${rejected.join(", ")}] server said "${info.response ?? ""}" id ${info.messageId ?? "?"}`);
+  if (!accepted.length) throw new Error(`${s.host} refused every recipient (${rejected.join(", ")}): ${info.response ?? "no reason given"}`);
+  const refused = rejected.length ? ` Refused: ${rejected.join(", ")}.` : "";
+  return `${s.host} accepted the email for ${accepted.join(", ")}.${refused} If it does not arrive within a few minutes, check the Spam and Promotions folders.`;
+}
+
 /** Send a one-line message to check the SMTP settings. */
 export async function sendTestMail(s: MailSettings, to: string[]): Promise<string> {
   if (!to.length) throw new Error("Enter at least one address to send the test email to");
@@ -78,13 +111,14 @@ export async function sendTestMail(s: MailSettings, to: string[]): Promise<strin
   } catch (e) {
     throw new Error(`Could not sign in to ${s.host}:${s.port}: ${friendly(e as Error)}`);
   }
-  await t.sendMail({
-    from: sender(s),
+  return deliver(t, s, {
     to,
     subject: "QA Agent: test email",
-    text: "Email is set up. QA Agent will send test reports from this address.",
+    text: `Email is set up. QA Agent will send test reports from ${s.from || s.user}.
+
+Sent ${new Date().toLocaleString("en-GB")}.`,
+    html: `<p>Email is set up. QA Agent will send test reports from <b>${esc(s.from || s.user)}</b>.</p><p style="color:#888">Sent ${esc(new Date().toLocaleString("en-GB"))}.</p>`,
   });
-  return `Test email sent to ${to.join(", ")}.`;
 }
 
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -167,12 +201,24 @@ ${pdfError && !hasPdf ? " The PDF copy could not be made for this run." : ""}
 ${evidence ? ` Attached: the discrepancy list (CSV) and ${evidence} evidence screenshot(s).` : ""}</p>
 <p style="color:#999;font-size:12px">Sent by QA Agent.</p></div>`;
 
-  try {
-    await t.sendMail({ from: sender(s), to, subject, html: body, attachments });
-  } catch (e) {
-    throw new Error(friendly(e as Error));
-  }
-  return `Report emailed to ${to.join(", ")}.`;
+  // A plain-text copy too: HTML-only mail with attachments is more often filed as spam.
+  const text = [
+    `QA report: ${what}`,
+    `Panel ${report.panel} · ${report.baseUrl} · ${new Date(report.startedAt).toLocaleString("en-GB")}`,
+    `Result: ${overall.toUpperCase()} · ${results.length} test(s): ${count("pass")} passed, ${count("fail")} failed, ${count("blocked")} blocked · ${bugs.length} discrepancies`,
+    report.error ? `The run stopped early: ${report.error}` : "",
+    ...shown.map((d, i) => `
+${i + 1}. [${d.severity}] ${d.title}
+   Expected: ${d.expected}
+   Actual: ${d.actual}`),
+    bugs.length > shown.length ? `
+...and ${bugs.length - shown.length} more in the attached report.` : "",
+    `
+${attachments.length ? `Attached: ${attachments.map((a) => a.filename).join("; ")}` : ""}`,
+    "\nSent by QA Agent.",
+  ].filter(Boolean).join("\n");
+  const msg = await deliver(t, s, { to, subject, text, html: body, attachments }, [path.join(outDir, "activity.log")]);
+  return `Report emailed. ${msg}`;
 }
 
 /** SMTP errors in words a QA engineer can act on. */
