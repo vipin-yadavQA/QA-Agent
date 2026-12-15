@@ -35,8 +35,9 @@ Work through the steps in order. Tell the user in one line which step you are on
   portal. A permission check across portals is a separate run per portal.
 - **Inputs.** Collect what the user gives you: requirement documents, design screenshots, Jira ticket
   keys, an existing test-case sheet, test data, buttons that may be clicked despite the guard (for
-  example "Approve", "Reject"), and module rules. For example: any order status containing "Pending" is
-  a pending order.
+  example "Approve", "Reject"), and module rules. Always apply the team's confirmed rules in
+  [references/pactap-business-rules.md](references/pactap-business-rules.md), for example: any order whose
+  status contains "Pending" is a pending order, whatever the reason or wording.
 - **Run folder.** Create `.qa/skill-runs/<portal>-<module-slug>-<YYYY-MM-DDTHH-MM-SS>/` with
   `documents/` and `screenshots/` inside. `.qa/` is git-ignored and the QA Agent UI does not read
   `skill-runs`, so runs never show up in or disturb the app.
@@ -113,6 +114,7 @@ consolidated table: ticket, cases run, pass/fail/blocked, discrepancies, report 
 | [references/portal-configurations.md](references/portal-configurations.md) | Choosing or adding a portal, login problems |
 | [references/bug-reporting.md](references/bug-reporting.md) | Writing results, the report and bug write-ups (step 6) |
 | [references/safety-rules.md](references/safety-rules.md) | Always, before touching a browser |
+| [references/pactap-business-rules.md](references/pactap-business-rules.md) | Always: confirmed Pactap rules (pending orders, counting lists) for writing cases and judging results |
 
 ## Helper scripts
 

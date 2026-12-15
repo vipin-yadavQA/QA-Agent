@@ -32,8 +32,10 @@ come from the QA Agent schema (src/execute.ts). The detail fields are added by t
 | `extraEvidence` | optional | More screenshot labels (before/after, the other screen being compared) |
 
 Before you record a discrepancy, check that: the list was scrolled before counting; the expectation is
-documented and not just your preference; and wording differences aren't covered by a module rule (for
-example any "...Pending" status is a pending order).
+documented and not just your preference; and wording differences aren't covered by a module rule. In
+particular, follow [pactap-business-rules.md](pactap-business-rules.md): any "...Pending" status is a pending
+order, a different pending label is not a discrepancy, and "Mass Approval Pending" may be waiting on the
+supplier, so don't assume the buyer must approve it.
 
 ## results.json: `<runDir>/results.json`
 

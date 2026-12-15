@@ -47,6 +47,9 @@ layout and can be imported back into the QA Agent.
 - Optionally, live control names from `browser.ts snapshot`. They are for control names only, and the
   documents stay the source of truth.
 
+Apply the confirmed rules in [pactap-business-rules.md](pactap-business-rules.md) to every expected result
+(for example: count every "...Pending" status as pending; don't expect one exact pending label).
+
 If there are no documents and no description, ask for them. Don't invent a module.
 
 ## Suite file: `<runDir>/suite.json`
