@@ -19,7 +19,31 @@ reading of a screen's wording.
 - **The status does not tell you who the order is waiting on.** "Mass Approval Pending" can be waiting on
   the supplier as well as on the buyer. Do not assume a "... Approval Pending" order needs the buyer's
   action, and do not fail a case only because the app or the chatbot says the buyer has nothing to
-  approve. If it matters, check the order's detail page.
+  approve. Verify it as described below.
+
+### Is a pending order waiting on the buyer? (the only way to verify)
+
+The status text never tells you. Open the order and look at its action buttons:
+
+1. Open My Orders > Pending Orders and scroll the list to the end.
+2. Click the order's Product ID (or Order ID) to open the order page.
+3. Look at the approval buttons on that page. **Do not click them.**
+   - **PPS approval:** the order waits on the buyer only if the **Approve PPS** button is **active**
+     (enabled).
+   - **Mass approval:** the order waits on the buyer only if the **Approve Mass Production** button is
+     **active** (enabled).
+   - Acceptance or confirmation (for example a lead-time change): the order waits on the buyer only if
+     **Accept / Reject** are **active**.
+   - If the button is missing, greyed out or disabled, the order is waiting on the supplier (or Pactap),
+     not the buyer. It is still a pending order.
+4. Take a screenshot of the order page with the button state as evidence.
+
+Use this check whenever a case asks which orders need the buyer's approval or action ("Which ones need my
+approval?", "Which orders are waiting for mass approval?", "orders awaiting my action"). The expected
+answer is exactly the set of orders with an active approval or accept button. A chatbot or screen that
+says "none need your approval" is correct when no order has an active button, and wrong when one does.
+Approve, Approve PPS, Approve Mass Production, Accept and Reject are guarded buttons: read their state,
+never press them unless the user explicitly allows that button for the run.
 
 ### What is a real discrepancy
 
