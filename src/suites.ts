@@ -76,7 +76,7 @@ Coverage, in this order of importance:
 - positive: every main workflow and business rule works as documented
 - negative: invalid input, missing required fields, wrong formats, unauthorized or out-of-order actions
 - boundary: limits, min/max lengths and values, counts ("max 5"), zero, very large values
-- edge: unusual but valid situations (duplicates, special characters, slow loading, refresh mid-flow, back button)
+- edge: unusual but valid situations (duplicates, special characters, refresh mid-flow, back button)
 - validation: the exact inline validation messages, error toasts and success notifications
 - ui: compare screens with the design screenshots: labels, required markers, layout, states, messages
 - permission: what this panel's user must and must not be able to do
@@ -93,6 +93,9 @@ Rules:
 - Priority: high = core flow blockers, required-field checks, critical business rules; medium = secondary
   validations and edge cases most users hit; low = cosmetic UI checks and rare edge cases.
 - Each test must be independent and start from the panel's home page after login.
+- The AI tester can click, type, select, tick, press keys, scroll, go back and reload. When a case needs
+  something else (hover-only menus, file upload, a slow or broken network, a second user or device), start
+  its preconditions with "MANUAL:" and say what is needed, so it is run by a person.
 - Avoid irreversible destructive steps (deleting real records, payments) unless the documents require it;
   when required, say so in the title.
 - Write 15 to 60 cases depending on the module's size. Prefer fewer precise cases over many vague ones.
@@ -242,6 +245,28 @@ export async function storeUploads(dir: string, uploads: Upload[]): Promise<Suit
     files.push({ name: u.name, kind: u.type.startsWith("image/") ? "image" : "document", stored: safe });
   }
   return files;
+}
+
+const UPLOAD_TYPES: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".csv": "text/csv",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+};
+
+/** The documents and design screenshots a suite was generated from, so its cases can be run against them. */
+export async function loadSuiteUploads(suite: Suite): Promise<Upload[]> {
+  const out: Upload[] = [];
+  for (const f of suite.files ?? []) {
+    const data = await fs.readFile(path.join(suitesDir(), suite.id, f.stored)).catch(() => undefined);
+    if (data) out.push({ name: f.name, type: UPLOAD_TYPES[path.extname(f.stored).toLowerCase()] ?? "", data: data.toString("base64") });
+  }
+  return out;
 }
 
 export async function saveSuite(suite: Suite) {

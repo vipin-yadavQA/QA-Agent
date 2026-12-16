@@ -207,7 +207,14 @@ export function assertSafeHost(url: string = config.baseUrl) {
   }
 }
 
-const DESTRUCTIVE = /delete|remove|pay|purchase|send|cancel|log ?out|sign ?out/i;
+/**
+ * Names of controls that change or send real data. Whole words only, so tabs and filters such as "Cancelled",
+ * "Deleted", "Payments", "Payment Terms", "Approved Orders" or "Resend OTP" stay usable, while "Cancel Order",
+ * "Delete", "Pay Now", "Send RFQ", "Approve PPS" or "Accept" are refused. "Purchase Orders" (a menu link) is
+ * not a purchase.
+ */
+const DESTRUCTIVE =
+  /\b(delete|remove|pay|pay ?now|make payment|purchase(?! orders?\b)|send|cancel|log ?out|sign ?out|approve|reject|accept|decline|deactivate|archive|place order|confirm order)\b/i;
 
 /** True if an element name looks destructive and the feature has not explicitly allowed it. */
 export function isBlockedAction(name: string, allowed: string[] = []): boolean {

@@ -26,8 +26,12 @@ provider, including free ones (Gemini, Groq, OpenRouter) and fully local models 
 ### Built-in safety
 
 - **Host allow-list.** The tester may only open host names listed in `ALLOWED_HOSTS`. Anything else is refused.
-- **Destructive-action guard.** Buttons matching *delete, remove, pay, purchase, send, cancel, logout*
-  are blocked unless a feature explicitly allows them. The run stops as *blocked* rather than working around the guard.
+- **Destructive-action guard.** Buttons named with the whole words *delete, remove, pay, purchase, send, cancel,
+  logout, approve, reject, accept, decline, deactivate, archive, place order* or *confirm order* are blocked
+  unless a feature or run explicitly allows them by exact name ("Cancelled", "Payments" or "Approved Orders" tabs
+  are not affected). The name the tester asks for and the element it resolves to are both checked, Enter and
+  Space count as presses, and browser pop-ups are dismissed, never accepted. The run stops as *blocked* rather
+  than working around the guard.
 - **Secrets stay local.** API keys and panel logins live in `.env` files that are git-ignored.
 
 ---

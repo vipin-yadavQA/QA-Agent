@@ -365,7 +365,7 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
         <summary>Safety options</summary>
         <label for="allowed">Allow these risky buttons <span class="hint">comma-separated</span></label>
         <input type="text" id="allowed" placeholder="e.g. Delete, Cancel">
-        <div class="note">Buttons named like delete, remove, pay, purchase, send, cancel or logout are refused unless listed here.</div>
+        <div class="note">Buttons named like delete, remove, pay, purchase, send, cancel, approve, accept, reject, decline or logout are refused unless listed here by their exact name.</div>
       </details>
 
       <div class="actions">
@@ -1163,6 +1163,7 @@ function renderSuite() {
       <button type="button" class="ghost small" id="selShown">Select shown</button>
       <button type="button" class="ghost small" id="selNone">Clear</button>
       <span class="muted" id="selCount"></span>
+      <input type="text" id="suiteAllowed" aria-label="Allow these risky buttons (comma-separated)" placeholder="Allow risky buttons, e.g. Approve PPS" style="flex:1 1 180px;min-width:140px">
       <button type="button" class="primary" id="runSel" style="flex:0 0 auto">Run selected</button>
     </div>
     <div id="caseList"></div>
@@ -1218,7 +1219,7 @@ async function runSelected() {
   if (!selected.size) { $("runSelMsg").textContent = "Tick the test cases to run first."; $("runSelMsg").classList.add("err-msg"); return; }
   const ids = currentSuite.cases.map((c) => c.id).filter((id) => selected.has(id));
   try {
-    const res = await serverFetch(`/api/suites/${encodeURIComponent(currentSuite.id)}/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseIds: ids, emailTo: emailForRun() }) });
+    const res = await serverFetch(`/api/suites/${encodeURIComponent(currentSuite.id)}/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseIds: ids, emailTo: emailForRun(), allowedActions: $("suiteAllowed").value }) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
     ids.forEach((id) => markCase(id, "queued"));

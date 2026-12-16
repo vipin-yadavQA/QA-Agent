@@ -69,6 +69,8 @@ export interface RunReport {
   events?: { at: string; text: string }[];
   /** Set when the run stopped on an error instead of finishing normally. */
   error?: string;
+  /** How many test cases the run set out to execute (suite runs); fewer results means it did not finish. */
+  planned?: number;
 }
 
 const SEVERITY_ORDER = ["critical", "major", "minor", "trivial"];
@@ -111,12 +113,14 @@ function allDiscrepancies(report: RunReport) {
 }
 
 function toCsv(report: RunReport): string {
-  const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  // A leading ' stops Excel reading page text such as "-1 accepted" or "=SUM(...)" as a formula.
+  const cell = (v: unknown) => `"${String(v ?? "").replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
   const header = ["Severity", "Kind", "Title", "Test case", "Step", "Expected", "Actual", "Evidence"];
   const rows = allDiscrepancies(report).map((d) =>
     [d.severity, d.kind, d.title, d.test, d.step, d.expected, d.actual, d.evidence ?? ""].map(cell).join(","),
   );
-  return [header.join(","), ...rows].join("\r\n");
+  // Byte-order mark: Excel then reads the file as UTF-8, so ₹ and accented text show correctly.
+  return "\uFEFF" + [header.join(","), ...rows].join("\r\n");
 }
 
 interface HtmlOptions {
@@ -144,13 +148,16 @@ function toHtml(report: RunReport, opts: HtmlOptions = {}): string {
   const evidenceFor = (testIndex: number, label: string | null) =>
     label ? report.results[testIndex].screenshots.find((s) => s.label === label)?.file : undefined;
 
-  const verdict = report.error && !report.results.some((r) => r.timeline?.length)
+  const unfinished = report.planned !== undefined && report.results.length < report.planned;
+  const verdict = !report.results.length || (report.error && !report.results.some((r) => r.timeline?.length))
     ? ["blocked", "Run did not complete"]
     : counts.fail
-      ? ["fail", "Failed"]
-      : counts.blocked
-        ? ["blocked", "Blocked"]
-        : ["pass", "Passed"];
+      ? ["fail", unfinished ? "Failed (incomplete run)" : "Failed"]
+      : unfinished
+        ? ["blocked", "Incomplete"]
+        : counts.blocked
+          ? ["blocked", "Blocked"]
+          : ["pass", "Passed"];
 
   const discrepancyRows = discrepancies
     .map((d) => {
@@ -259,7 +266,7 @@ footer{margin-top:32px;padding-top:12px;border-top:1px solid var(--line);font-si
 <p class="muted">${esc(report.panel)} panel · ${esc(report.baseUrl)} · ${esc(longDate(report.startedAt))} · ${minutes} min</p>
 <section class="summary status-${verdict[0]}">
   <p class="big">Overall: ${esc(verdict[1])}</p>
-  <p>${report.results.length} test(s) run: ${counts.pass} passed, ${counts.fail} failed, ${counts.blocked} blocked.
+  <p>${unfinished ? `${report.results.length} of ${report.planned} planned test(s) run` : `${report.results.length} test(s) run`}: ${counts.pass} passed, ${counts.fail} failed, ${counts.blocked} blocked.
   ${discrepancies.length ? `${discrepancies.length} discrepancy/ies found (${bySeverity.map(([s, n]) => `${n} ${s}`).join(", ")}).` : "No discrepancies found."}</p>
   ${report.results.length === 1 ? `<p>${esc(report.results[0].actual)}</p>` : ""}
 </section>

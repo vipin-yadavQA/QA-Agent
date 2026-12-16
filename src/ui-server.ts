@@ -11,7 +11,7 @@ import { suiteXlsx, suiteXlsxName } from "./suite-excel.js";
 import { readCaseList } from "./case-import.js";
 import { isLegacySpreadsheet, isSpreadsheet } from "./spreadsheet.js";
 import { mailReady, mailSettings, parseEmails, sendReportEmail, sendTestMail, type MailSettings } from "./mailer.js";
-import { generateSuite, listSuites, loadSuite, suiteCsv, toBlocks, type Suite, type Upload } from "./suites.js";
+import { generateSuite, listSuites, loadSuite, loadSuiteUploads, suiteCsv, toBlocks, type Suite, type Upload } from "./suites.js";
 import { deleteTask, fieldsToTestData, listTasks, loadTask, loadTaskDocuments, rememberRun, taskFilesDir } from "./tasks.js";
 
 /**
@@ -417,7 +417,25 @@ async function startSuiteRun(suiteId: string, body: Record<string, unknown>): Pr
   const id = `${suite.panel}-suite-${stamp()}`;
   console.log(`\n> run ${id}: ${suite.module}, ${caseIds.length} case(s)`);
   const emailTo = parseEmails(body.emailTo);
-  return startJob("run", id, (job) => executeSuite(suite, caseIds, { onEvent: (e) => publish(job, e), signal: job.controller.signal }, id), emailTo);
+  const allowedActions = (Array.isArray(body.allowedActions) ? body.allowedActions.map(String) : String(body.allowedActions ?? "").split(","))
+    .map((a) => a.trim())
+    .filter(Boolean);
+  return startJob(
+    "run",
+    id,
+    async (job) => {
+      // The documents and design screenshots the suite was written from: "ui" cases are judged against them.
+      const uploads = await loadSuiteUploads(suite);
+      const { blocks, skipped } = uploads.length ? await toBlocks(uploads) : { blocks: [], skipped: [] };
+      for (const s of skipped) publish(job, { type: "status", text: `Reference file not used: ${s}` });
+      if (blocks.length) publish(job, { type: "status", text: `Every case reads the suite's ${uploads.length - skipped.length} reference file(s) first.` });
+      return executeSuite(suite, caseIds, { onEvent: (e) => publish(job, e), signal: job.controller.signal }, id, {
+        docs: blocks.length ? blocks : undefined,
+        allowedActions: allowedActions.length ? allowedActions : undefined,
+      });
+    },
+    emailTo,
+  );
 }
 
 /** Summaries of past runs, newest first, read from each report's results.json. */
