@@ -17,15 +17,26 @@ whatever tool drives the browser.
 
 ## 2. Destructive-action guard
 
-- Controls whose name matches **delete, remove, pay, purchase, send, cancel, log out / logout, sign out**
-  are blocked unless the user allowed that exact control name for this run (`isBlockedAction`, matched on
-  the whole name, case-insensitive).
-- Allow them with `browser.ts start --allow "Approve,Reject,Purchase Orders"` or per command with
-  `--allow`. A navigation link like "Purchase Orders" matches "purchase" and has to be allowed by name.
+- Controls whose name has one of these whole words are blocked unless the user allowed that exact control
+  name for this run (`isBlockedAction`; the allow list is matched on the whole name, case-insensitive):
+  **delete, remove, pay / pay now / make payment, purchase, send, cancel, log out / logout, sign out,
+  approve, reject, accept, decline, deactivate, archive, place order, confirm order**.
+- Whole words only: tabs and filters such as "Cancelled", "Deleted", "Payments", "Approved Orders",
+  "Accepted Quotes", "Purchase Orders" or "Resend OTP" are not blocked. A plain "Cancel" button is blocked
+  (on an order it would cancel the order).
+- The check runs on the name you asked for **and** on the element it resolves to, so "Confirm" that
+  resolves to "Confirm cancellation" is refused. Read approval buttons' state; press one only when the
+  user allowed that exact name for this run.
+- Allow them with `browser.ts start --allow "Approve PPS,Reject"` or per command with `--allow`.
+  **Only pass names the user allowed in this conversation.** Never add `--allow` yourself to get past a
+  refusal.
 - One built-in exception: a plain **Send** in the Pactap AI assistant's chat box is allowed, because
   sending a chat message is that feature's core function. Every other send ("Send RFQ", "Send PO",
   supplier messages) stays blocked.
-- Pressing Enter on a field whose form would submit through a destructive button is guarded too.
+- Pressing Enter or Space is guarded too: on a focused button, on a field whose form would submit through a
+  destructive button, and on a chat or message box that sends through its nearest button.
+- Browser pop-ups (confirm, alert, prompt) are always dismissed, never accepted, and reported in the page
+  state.
 - **When an action is refused, do not work around it.** No other locator, test id, keyboard shortcut,
   direct URL or JavaScript. Finish the case as `blocked` and name the refused action.
 - Ask the user before allowing any action that creates real orders, payments, or messages to real

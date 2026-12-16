@@ -41,6 +41,13 @@ const HIGHLIGHT_MS = 600;
 // Same exception as src/execute.ts: a plain "Send" in the in-app AI assistant's chat box is allowed.
 const AI_CHAT_SEND = /^send( message)?$/i;
 const AI_CHAT_BOX = /\bpactap ai\b/i;
+/**
+ * Business decisions the skill also guards, on top of the QA Agent's destructive list: approving or rejecting
+ * an order, PPS, mass production, a quote or a lead-time change is irreversible for real buyers and suppliers.
+ * Whole words only, so tabs such as "Approved Orders" or "Accepted Quotes" stay clickable.
+ */
+const DECISION = /\b(approve|reject|accept|decline)\b/i;
+const isAllowedName = (name: string, allowed: string[]) => allowed.some((a) => a.trim().toLowerCase() === name.trim().toLowerCase());
 
 const stateDir = path.join(config.paths.data, ".qa", "skill-runs", ".browser");
 const sessionFile = path.join(stateDir, "session.json");
@@ -89,6 +96,7 @@ const { values: opt, positionals } = parseArgs({
     label: { type: "string" },
     out: { type: "string" },
     viewport: { type: "boolean" },
+    restart: { type: "boolean" },
   },
 });
 
@@ -290,6 +298,15 @@ async function start() {
     p.on("pageerror", (e) => record(`uncaught exception: ${e.message}`));
     p.on("response", (r) => r.status() >= 400 && record(`HTTP ${r.status()} ${r.request().method()} ${r.url()}`));
   };
+  // Browser pop-ups (confirm/alert/prompt) are dismissed, never accepted, and reported in the page state so a
+  // silent "Are you sure?" or an alert-based validation message is not missed.
+  const watchDialogs = (p: Page) =>
+    p.on("dialog", (d) => {
+      record(`browser ${d.type()} dialog dismissed: "${d.message()}"`);
+      d.dismiss().catch(() => {});
+    });
+  context.pages().forEach(watchDialogs);
+  context.on("page", watchDialogs);
   context.pages().forEach(watch);
   context.on("page", watch);
   const page = context.pages()[0] ?? (await context.newPage());
@@ -334,14 +351,20 @@ async function startCase() {
   if (!Number.isInteger(n) || n < 1) throw new Error('case needs --n <number>, 1 for the first case run, e.g. case --n 1 --title "TC_001: ..."');
   s.caseN = n;
   saveSession(s);
-  // A rerun of the same case number starts a clean log.
-  fs.rmSync(timelineFile(s), { force: true });
-  for (const f of fs.existsSync(path.join(s.runDir, "live")) ? fs.readdirSync(path.join(s.runDir, "live")) : []) {
-    if (f.startsWith(`${pad(n)}-`)) fs.rmSync(path.join(s.runDir, "live", f), { force: true });
+  const hasLog = fs.existsSync(timelineFile(s)) && fs.statSync(timelineFile(s)).size > 0;
+  if (hasLog && opt.restart) {
+    // Redo the case from scratch: its step log, step screenshots and evidence screenshots are discarded.
+    fs.rmSync(timelineFile(s), { force: true });
+    for (const f of fs.existsSync(path.join(s.runDir, "live")) ? fs.readdirSync(path.join(s.runDir, "live")) : []) {
+      if (f.startsWith(`${pad(n)}-`)) fs.rmSync(path.join(s.runDir, "live", f), { force: true });
+    }
+    fs.rmSync(path.join(s.runDir, "screenshots", pad(n)), { recursive: true, force: true });
   }
   drainSignals();
-  logEntry(s, { kind: "status", text: `Started ${opt.title ?? `case ${n}`}` });
-  activity(s, `CASE     ${n}: ${opt.title ?? ""}`);
+  const resumed = hasLog && !opt.restart;
+  logEntry(s, { kind: "status", text: `${resumed ? "Resumed" : "Started"} ${opt.title ?? `case ${n}`}` });
+  activity(s, `CASE     ${n}: ${opt.title ?? ""}${resumed ? " (resumed)" : hasLog ? " (restarted)" : ""}`);
+  if (resumed) console.log(`RESUMED case ${pad(n)}: new steps are added to its existing log. Use --restart to redo it from scratch.`);
   console.log(`CASE ${pad(n)} ${opt.title ?? ""}\nStep screenshots go to ${path.join(s.runDir, "live")}, evidence to ${path.join(s.runDir, "screenshots", pad(n))}.`);
 }
 
@@ -360,14 +383,32 @@ async function act(): Promise<number> {
   const allowed = [...session.allow, ...splitList(opt.allow)];
   let note = "";
   let detail = "";
+  /** True when this name may not be pressed: a business decision or a destructive action not allowed by exact name. */
+  const isGuarded = (name: string) => (DECISION.test(name) && !isAllowedName(name, allowed)) || isBlockedAction(name, allowed);
   const guard = async (t: Target, from: Locator | null) => {
-    if (!isBlockedAction(t.name, allowed)) return;
-    if (AI_CHAT_SEND.test(t.name.trim()) && AI_CHAT_BOX.test(await messageBoxLabel(page, from))) {
-      note = `Note: "${t.name}" was allowed by the safety guard because it sends a message to the AI assistant.`;
+    // Locators match part of a name, so "Confirm" can resolve to "Confirm cancellation": check the element that
+    // will actually be pressed as well as the name that was asked for.
+    const resolved = from
+      ? (
+          await from
+            .evaluate((el) => (el.getAttribute("aria-label") || (el as HTMLElement).innerText || (el as HTMLInputElement).value || el.getAttribute("title") || "").trim())
+            .catch(() => "")
+        )
+          .split("\n")[0]
+          .slice(0, 120)
+      : "";
+    const names = [t.name, resolved].filter((n) => n.trim());
+    const hit = names.find(isGuarded);
+    if (!hit) return;
+    // The one exception: a plain "Send" in the Pactap AI assistant's chat box (both names must be a plain Send).
+    if (names.every((n) => AI_CHAT_SEND.test(n.trim())) && AI_CHAT_BOX.test(await messageBoxLabel(page, from))) {
+      note = `Note: "${hit}" was allowed by the safety guard because it sends a message to the AI assistant.`;
       return;
     }
-    throw new Refused(`Refused by safety guard: "${t.name}" looks destructive and is not in the allowed actions. Do not work around it; record the case as blocked.`);
+    const decision = DECISION.test(hit) && !isAllowedName(hit, allowed);
+    throw new Refused(`Refused by safety guard: "${hit}"${hit !== t.name ? ` (what "${t.name}" points to)` : ""} ${decision ? "is a business decision (approve/reject/accept/decline)" : "looks destructive"} and is not in the allowed actions. Do not work around it; record the case as blocked.`);
   };
+
   if (opt.why && command !== "snapshot") {
     logEntry(session, { kind: "thought", text: opt.why });
     activity(session, `AGENT    ${opt.why}`);
@@ -434,16 +475,23 @@ async function act(): Promise<number> {
       case "press": {
         if (!opt.key) throw new Error("press needs --key, e.g. --key Enter");
         detail = `Press ${opt.key}`;
-        if (opt.key === "Enter") {
-          const trigger = await page.evaluate(() => {
+        // Enter and Space activate the focused button; Enter in a field also submits its form, or sends a chat or
+        // message box (no form) through the nearest button. All of those go through the guard.
+        if (["Enter", "NumpadEnter", " ", "Space"].includes(opt.key)) {
+          const isEnter = opt.key.endsWith("Enter");
+          const trigger = await page.evaluate((isEnter) => {
             const el = document.activeElement as HTMLElement | null;
             if (!el) return "";
-            const clickable = el.matches("button, a, input[type=submit], input[type=button]")
-              ? el
-              : (el as HTMLInputElement).form?.querySelector<HTMLElement>("[type=submit], button:not([type])");
+            let clickable: HTMLElement | null = el.matches("button, a, input[type=submit], input[type=button], [role=button]") ? el : null;
+            if (!clickable && isEnter) {
+              clickable = (el as HTMLInputElement).form?.querySelector<HTMLElement>("[type=submit], button:not([type])") ?? null;
+              for (let up = el.parentElement, i = 0; !clickable && up && i < 4 && el.matches("textarea, input, [contenteditable=true], [role=textbox]"); up = up.parentElement, i++) {
+                clickable = up.querySelector<HTMLElement>("button, [role=button]");
+              }
+            }
             if (!clickable) return "";
             return clickable.getAttribute("aria-label") || clickable.innerText || (clickable as HTMLInputElement).value || "";
-          });
+          }, isEnter);
           if (trigger) await guard({ by: "text", role: null, name: trigger.trim() }, null);
         }
         await page.keyboard.press(opt.key);

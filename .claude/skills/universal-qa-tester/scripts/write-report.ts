@@ -84,7 +84,9 @@ async function main() {
   const now = new Date().toISOString();
   const logged: LoggedEntry[][] = [];
 
-  const results: TestResult[] = raw.results.map((r, i) => {
+  // A results.json rewritten by an older version of this script: no case numbers, timelines embedded.
+  const legacy = raw.results.every((r) => r.case == null) && raw.results.some((r) => r.timeline?.length);
+  const results: (TestResult & { case?: number })[] = raw.results.map((r, i) => {
     const where = r.title || `result ${i + 1}`;
     if (!r.status || !STATUSES.includes(r.status)) throw new Error(`${where}: status must be pass, fail or blocked`);
     for (const d of r.discrepancies ?? []) {
@@ -93,9 +95,18 @@ async function main() {
     }
 
     // Steps logged automatically by browser.ts for this case.
-    const entries = readTimeline(outDir, r.case ?? i + 1);
-    logged.push(entries);
-    let timeline: TimelineEntry[] | undefined = r.timeline?.length ? r.timeline : entries.map(({ label: _l, signals: _s, ...t }) => t);
+    // Results written before the case number was kept have no "case" but carry their timeline: never guess their
+    // step log from the list position (a subset run numbers cases by TC id, so position N is another case's log).
+    const known = typeof r.case === "number" || (!legacy && !r.timeline?.length);
+    const caseN = r.case ?? i + 1;
+    const entries = known ? readTimeline(outDir, caseN) : [];
+    // Discrepancy cards read pages and reproduction steps from the log; an old result's embedded timeline serves.
+    logged.push(entries.length ? entries : ((r.timeline ?? []) as LoggedEntry[]));
+    // The step log from browser.ts is the source of truth when it exists (it reflects a case redone after an
+    // earlier report); a timeline in results.json is used only for cases run without browser.ts.
+    let timeline: TimelineEntry[] = entries.length
+      ? entries.map(({ label: _l, signals: _s, ...t }) => t)
+      : (r.timeline ?? []);
     if (timeline.length && !timeline.some((t) => t.kind === "result")) {
       const last = [...timeline].reverse().find((t) => t.shot);
       timeline = [
@@ -108,10 +119,14 @@ async function main() {
         },
       ];
     }
-    if (!timeline.length) warnings.push(`${where}: no step log found (timeline/${pad(r.case ?? i + 1)}.jsonl); was "browser.ts case --n ${r.case ?? i + 1}" run before its steps?`);
+    if (!timeline.length && known) warnings.push(`${where}: no step log found (timeline/${pad(caseN)}.jsonl); was "browser.ts case --n ${caseN}" run before its steps?`);
 
     // Evidence screenshots: those listed in results.json plus every one taken with browser.ts screenshot.
-    const screenshots = (r.screenshots ?? []).map((s) => ({ label: s.label, file: path.isAbsolute(s.file) ? path.relative(outDir, s.file) : s.file }));
+    const ownShots = `screenshots/${pad(caseN)}/`;
+    const screenshots = (r.screenshots ?? [])
+      .map((s) => ({ label: s.label, file: path.isAbsolute(s.file) ? path.relative(outDir, s.file) : s.file }))
+      // Evidence of a case redone with "case --restart" was deleted on purpose; drop it instead of warning.
+      .filter((s) => fs.existsSync(path.join(outDir, s.file)) || !s.file.replace(/\\/g, "/").startsWith(ownShots));
     for (const e of entries) {
       if (e.kind === "evidence" && e.shot && !screenshots.some((s) => s.file.replace(/\\/g, "/") === e.shot)) screenshots.push({ label: e.label ?? e.text, file: e.shot });
     }
@@ -120,9 +135,11 @@ async function main() {
       if (d.evidence && !screenshots.some((s) => s.label === d.evidence)) warnings.push(`${where}: discrepancy "${d.title}" names evidence "${d.evidence}", but no screenshot has that label`);
     }
 
-    const signals = r.signals?.length ? r.signals : [...new Set(entries.flatMap((e) => e.signals ?? []))];
+    const signals = entries.length ? [...new Set(entries.flatMap((e) => e.signals ?? []))] : (r.signals ?? []);
     const times = timeline.map((t) => Date.parse(t.at)).filter((n) => !Number.isNaN(n));
     return {
+      // Kept in results.json so a later report run still links this result to its own step log.
+      ...(known ? { case: caseN } : {}),
       title: r.title ?? `Case ${i + 1}`,
       type: r.type ?? "positive",
       priority: r.priority ?? "medium",
@@ -163,6 +180,12 @@ async function main() {
   const html = await writeReport(outDir, report, { shareable: false });
   const htmlName = shareName(report, "html");
   const pdfName = shareName(report, "pdf");
+
+  // Excel-safe CSV: a byte-order mark so ₹ and accented text show correctly, and a leading ' on cells that start
+  // with = + - @ so page text such as "-1 accepted" is never read as a formula.
+  const csvFile = path.join(outDir, "discrepancies.csv");
+  const csv = fs.readFileSync(csvFile, "utf8").replace(/^\uFEFF/, "");
+  fs.writeFileSync(csvFile, "\uFEFF" + csv.replace(/(^|,)"([=+\-@])/gm, `$1"'$2`));
 
   // Add the skill's sections to both copies.
   const local = fs.readFileSync(html, "utf8");

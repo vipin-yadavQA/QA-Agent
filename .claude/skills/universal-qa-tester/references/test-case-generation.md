@@ -14,7 +14,7 @@ layout and can be imported back into the QA Agent.
 > - positive: every main workflow and business rule works as documented
 > - negative: invalid input, missing required fields, wrong formats, unauthorized or out-of-order actions
 > - boundary: limits, min/max lengths and values, counts ("max 5"), zero, very large values
-> - edge: unusual but valid situations (duplicates, special characters, slow loading, refresh mid-flow, back button)
+> - edge: unusual but valid situations (duplicates, special characters, refresh mid-flow, back button)
 > - validation: the exact inline validation messages, error toasts and success notifications
 > - ui: compare screens with the design screenshots: labels, required markers, layout, states, messages
 > - permission: what this panel's user must and must not be able to do
@@ -31,6 +31,9 @@ layout and can be imported back into the QA Agent.
 > - Priority: high = core flow blockers, required-field checks, critical business rules; medium = secondary
 >   validations and edge cases most users hit; low = cosmetic UI checks and rare edge cases.
 > - Each test must be independent and start from the panel's home page after login.
+> - The AI tester can click, type, select, tick, press keys, scroll, go back and reload. When a case needs
+>   something else (hover-only menus, file upload, a slow or broken network, a second user or device), start
+>   its preconditions with "MANUAL:" and say what is needed, so it is run by a person.
 > - Avoid irreversible destructive steps (deleting real records, payments) unless the documents require it;
 >   when required, say so in the title.
 > - Write 15 to 60 cases depending on the module's size. Prefer fewer precise cases over many vague ones.
@@ -113,5 +116,8 @@ the QA Agent UI later. Its importer (`src/case-import.ts`) reads this layout bac
 ## Importing an existing sheet
 
 `read-doc.ts <file.xlsx|csv> --cases` reads any sheet with ID/Title plus Steps/Expected columns, which
-includes the QA Agent's own exports and most team sheets. It returns cases in the same shape. Review them,
+includes the QA Agent's own exports and most team sheets (combined headers such as "Test Steps / User
+Input", one step per row with the id repeated, and "S.No" next to a "Test Case ID" column included).
+Cases whose preconditions start with `MANUAL:` need a person: list them to the user and record them as
+`blocked` with that reason instead of running them. It returns cases in the same shape. Review them,
 fix obvious gaps (missing expected results), and go to the approval gate.

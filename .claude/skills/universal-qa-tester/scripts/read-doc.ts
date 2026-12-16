@@ -13,7 +13,33 @@ import fs from "node:fs";
 import path from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
 import { readCaseList } from "../../../../src/case-import.js";
-import { toBlocks, type Upload } from "../../../../src/suites.js";
+import { isSpreadsheet, readSpreadsheet } from "../../../../src/spreadsheet.js";
+import { toBlocks, type ManualCase, type Upload } from "../../../../src/suites.js";
+
+/**
+ * Team sheets often combine two names in one header ("Scenario / Test Objective", "Test Steps / User Input",
+ * "Expected Result / Oracle"), which the QA Agent's importer does not recognise. Retry with each such header
+ * cut to its first part, one sheet at a time.
+ */
+async function readSlashedHeaders(upload: Upload): Promise<ManualCase[] | null> {
+  if (!isSpreadsheet(upload.name, upload.type)) return null;
+  const sheets = (await readSpreadsheet(upload.name, Buffer.from(upload.data, "base64"), upload.type)).filter((sh) => !sh.hidden && sh.rows.length);
+  const cell = (v: string) => `"${v.replace(/"/g, '""')}"`;
+  const out: ManualCase[] = [];
+  for (const sh of sheets) {
+    const rows = sh.rows.map((r, i) => (i < 15 ? r.map((c) => (c.includes("/") && c.length < 80 ? c.split("/")[0].trim() : c)) : r));
+    const csv = rows.map((r) => r.map(cell).join(",")).join("\r\n");
+    const found = await readCaseList({ name: `${sh.name}.csv`, type: "text/csv", data: Buffer.from(csv, "utf8").toString("base64") });
+    out.push(...(found ?? []).map((c) => (c.section === "Imported" && sheets.length > 1 ? { ...c, section: sh.name } : c)));
+  }
+  const seen = new Map<string, number>();
+  for (const c of out) {
+    const n = (seen.get(c.id) ?? 0) + 1;
+    seen.set(c.id, n);
+    if (n > 1) c.id = `${c.id}-${n}`;
+  }
+  return out.length ? out : null;
+}
 
 const MIME: Record<string, string> = {
   ".pdf": "application/pdf",
@@ -36,7 +62,7 @@ async function main() {
   const upload: Upload = { name, type: MIME[path.extname(name).toLowerCase()] ?? "", data: bytes.toString("base64") };
 
   if (flag === "--cases") {
-    const cases = await readCaseList(upload);
+    const cases = (await readCaseList(upload)) ?? (await readSlashedHeaders(upload));
     if (!cases) throw new Error(`${name} does not look like a test-case sheet (no ID/Title plus Steps/Expected columns found).`);
     console.log(JSON.stringify(cases, null, 2));
     console.error(`${cases.length} test case(s) read from ${name}.`);

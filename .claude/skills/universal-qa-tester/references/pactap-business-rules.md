@@ -62,3 +62,24 @@ never press them unless the user explicitly allows that button for the run.
 
 Pactap lists load more rows as you scroll, both the dashboard columns and the tables. Scroll each list
 (or its own scroll area) to the end before you count, and recount after the last load.
+
+## Testing the Pactap AI chatbot (buyer portal)
+
+- **Rate limit: 80 questions per hour.** Keep a rolling count of the questions you send (for example one
+  line per question in `<runDir>/sent.log` with its time) and stay at **78 or fewer in any 60 minutes**;
+  wait when you reach it. A full 145-case sheet takes about 3 hours at this pace. Tell the user the
+  estimate before you start.
+- **The staging login expires about 2 hours after login.** If the chat box or the page suddenly stops
+  responding, take a snapshot: when it shows the login page, `stop` and `start` the browser again (same
+  `--run` folder) and redo the current case. Don't record the expiry as a chatbot bug.
+- **Sending a question is allowed.** A plain "Send" in the Pactap AI chat box is the guard's one built-in
+  exception. No `--allow` is needed.
+- **Judge answers against the portal, not against the chatbot's wording.** For order, quote, product and
+  approval questions, read the real data on the portal first (scroll each list to the end; the Pending
+  Orders table scrolls inside its own area) and compare. For "needs my approval" questions use the
+  button check above.
+- **One test account.** Cases that need another user (inactive buyer, company sub-user, a second buyer)
+  are `blocked` unless the user gives those logins. Say which login was missing.
+- Start each case in a fresh chat (New chat) so an earlier answer doesn't shape the next one, unless the
+  case tests a follow-up question.
+
