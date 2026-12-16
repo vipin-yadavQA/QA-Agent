@@ -6,6 +6,8 @@
  *    expected vs actual, impact, console/network errors and a large evidence screenshot
  *  - "Download HTML report" / "Download PDF" buttons
  *  - report.pdf rebuilt from the final shareable HTML
+ *  - a light shareable file (lighten-report.ts): smaller screenshots, each stored once, set only as they
+ *    scroll into view, so a run with hundreds of screenshots still opens without freezing the browser
  * No AI calls.
  *
  * Run from the project root:
@@ -18,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "@playwright/test";
 import { shareName, writeReport, type RunReport, type TestResult, type TimelineEntry } from "../../../../src/report.js";
+import { lazyLocal, lightenHtml } from "./lighten-report.js";
 
 const SEVERITIES = ["critical", "major", "minor", "trivial"];
 const KINDS = ["bug", "assumption", "ux", "data"];
@@ -163,12 +166,15 @@ async function main() {
 
   // Add the skill's sections to both copies.
   const local = fs.readFileSync(html, "utf8");
-  fs.writeFileSync(html, enhance(local, report, logged, outDir, false, htmlName, pdfName));
+  fs.writeFileSync(html, lazyLocal(enhance(local, report, logged, outDir, false, htmlName, pdfName)));
   const shareFile = path.join(outDir, "report-share.html");
   const sharedBase = await shareHtml(outDir, report);
   const shared = enhance(sharedBase, report, logged, outDir, true, htmlName, pdfName);
-  fs.writeFileSync(shareFile, shared);
-  await pdf(shared, path.join(outDir, "report.pdf"), report.feature);
+  // Smaller screenshots, each stored once, set only as they scroll into view: opens fast in any browser.
+  const light = await lightenHtml(shared);
+  fs.writeFileSync(shareFile, light.lazy);
+  console.log(`LIGHT   report-share.html ${(light.before / 1e6).toFixed(1)} MB -> ${(light.after / 1e6).toFixed(1)} MB (${light.images} images, loaded on scroll)`);
+  await pdf(light.eager, path.join(outDir, "report.pdf"), report.feature);
 
   for (const w of warnings) console.log(`WARNING ${w}`);
   const files = ["report-share.html", "report.pdf", "report.html", "discrepancies.csv", "results.json", "activity.log"].map((f) => path.join(outDir, f));

@@ -127,4 +127,5 @@ Run them from the project root (`d:\qa-agent`). They import the project's own he
 | `scripts/browser.ts` | Visible, logged-in Chrome session with a per-step screenshot log: `start`, `case`, `note`, `status`, `snapshot`, `navigate`, `click`, `fill`, `select`, `check`, `press`, `scroll`, `screenshot`, `tabs`, `stop` |
 | `scripts/read-doc.ts` | Document text (DOCX/XLSX/CSV/TXT/PDF), or `--cases` to import a test-case sheet |
 | `scripts/export-cases.ts` | `suite.json` to the standard Excel workbook plus CSV |
-| `scripts/write-report.ts` | `results.json` plus the step logs to the HTML, PDF and CSV report, with detailed discrepancy cards and Download buttons |
+| `scripts/write-report.ts` | `results.json` plus the step logs to the HTML, PDF and CSV report, with detailed discrepancy cards and Download buttons. It makes the shareable HTML light automatically. |
+| `scripts/lighten-report.ts` | Makes an existing `report-share.html` (and its PDF) light enough for any browser to open: WebP screenshots, each stored once, loaded as they scroll into view. Run `lighten-report.ts <runDir>` on reports made before this step existed. |
