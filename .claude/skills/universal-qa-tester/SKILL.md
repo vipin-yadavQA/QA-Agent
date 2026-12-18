@@ -91,13 +91,70 @@ own report writer and produces:
 - `report.html` (with Download buttons)
 - `discrepancies.csv`
 
-In chat, give the pass/fail/blocked counts, the discrepancies by severity, and the full paths to
-`report-share.html` and `report.pdf`. Draft a bug write-up for each real bug, and add: "Findings are from
-an AI tester; confirm each before filing."
+This first report is a **draft**. Tell the user so, give the pass/fail/blocked counts and the
+discrepancies by severity in chat, then go straight to the review gate.
+
+### 6a. Review gate (required, every run)
+
+The user must cross-verify every finding before the final report: many findings that look like bugs are
+correct under Pactap business rules. **Never present a report as final, share it, or draft bug write-ups
+or Jira tickets before this review is done**, even if the user only asks for "the report".
+
+1. Run `npx tsx .claude/skills/universal-qa-tester/scripts/review-bugs.ts <runDir>`. It writes
+   `<runDir>/review.html`: one card per finding with a tick box ("Real bug: keep in the final report",
+   ticked by default), a severity drop-down, a reviewer note and the evidence screenshot; and a
+   **Blocked test cases** section: a switch "Show blocked test cases in the final report" (on by default),
+   a "Keep" tick box per blocked case and its reason, which the user can reword.
+2. Open it for the user (`explorer.exe "<runDir>\review.html"` on Windows) and give the full path. Ask them
+   to untick every finding that is not a real bug, adjust severities, add notes, choose whether blocked
+   cases are shown, and click **Save decisions**
+   (it downloads `review-decisions-<run folder>.json` to their Downloads folder). Then wait for them.
+3. When they say the review is done, run
+   `npx tsx .claude/skills/universal-qa-tester/scripts/apply-review.ts <runDir>` (add the decisions file's
+   path if it is not in Downloads). It:
+   - keeps the unreviewed findings in `results-all.json` (so the review can be redone any time: run
+     review-bugs.ts again, it reads that copy)
+   - removes the unticked findings from the report and the CSV, applies severity changes and notes
+   - **anything the user excluded is removed entirely**: rejected findings, their notes and removed
+     blocked cases are not mentioned, counted or listed anywhere in the report (only the local
+     `review-summary.md` lists them)
+   - blocked cases: with the switch off, every blocked case leaves the report; an unticked one leaves it;
+     a kept one shows its (reworded) reason in the report's **Blocked test cases** table
+   - gives every case whose findings were **all** rejected the status **`not-a-bug`**, shown as
+     "Not a bug (reviewed)" with its own count (neither pass nor fail); otherwise a kept critical or major
+     finding means fail and only minor/trivial ones means pass; a kept blocked case stays blocked
+   - writes `review-summary.md` and rebuilds `report-share.html`, `report.pdf`, `report.html` and
+     `discrepancies.csv` as the **final** report
+4. Report the final counts (including "not a bug (reviewed)"), the **exit criteria** result, the confirmed
+   bugs by severity, the blocked cases with their reasons, and the full paths. Only now draft bug write-ups, for confirmed bugs only.
+
+### Exit criteria (every report)
+
+write-report.ts adds an **Exit criteria** section: an exam-sheet style score circle (pass percentage in bold,
+"passed / executed", PASSED or FAILED against the 95% pass mark) and "Release readiness: Met / Not met".
+All of these must hold:
+0. **Every core business function passes.** Cases with `"core": true` are the basic business functions
+   (see references/test-case-generation.md). **If any core case fails, the run is FAILED whatever the pass
+   percentage**, and the report lists the failed core cases. A blocked core case means readiness is not
+   met. The review page has a "Core business functions" list where the user confirms or changes them.
+1. **Pass rate at least 95%**: passed ÷ (passed + failed). Blocked and `not-a-bug` cases count as neither.
+2. **No open critical or major bug.**
+3. **Every high-priority case executed** (none blocked). A blocked case the user removed in the review
+   counts as waived.
+
+The pass bar can be changed per run with `"exitCriteria": {"minPassPercent": 90}` in results.json, only
+when the user asks. Always state the readiness result in chat with the final report.
+
+The same section compares the pass percentage with a **typical industry benchmark for the module type**
+(for example AI chatbot 90%, payments 98%, security 100%), shown for comparison only. The table, the
+keyword matching and the honesty note are in [references/exit-benchmarks.md](references/exit-benchmarks.md).
+
+If a later change of scope removes findings (for example "deferred to version 2"), make the change in
+`results-all.json`, rebuild the review page and let the user review again.
 
 ### 7. Several tickets
 
-For a list of tickets or modules, do steps 2 to 6 for one ticket at a time, in the order given, each with
+For a list of tickets or modules, do steps 2 to 6a for one ticket at a time, in the order given, each with
 its own run folder and report. You can batch the approvals: generate cases for all tickets, get approval
 once, then execute ticket by ticket. Restart the browser only when the portal changes. End with a
 consolidated table: ticket, cases run, pass/fail/blocked, discrepancies, report path. Details are in
@@ -114,6 +171,7 @@ consolidated table: ticket, cases run, pass/fail/blocked, discrepancies, report 
 | [references/portal-configurations.md](references/portal-configurations.md) | Choosing or adding a portal, login problems |
 | [references/bug-reporting.md](references/bug-reporting.md) | Writing results, the report and bug write-ups (step 6) |
 | [references/safety-rules.md](references/safety-rules.md) | Always, before touching a browser |
+| [references/exit-benchmarks.md](references/exit-benchmarks.md) | Reporting the pass percentage against the team mark and the industry benchmark for the module type |
 | [references/pactap-business-rules.md](references/pactap-business-rules.md) | Always: confirmed Pactap rules (pending orders, counting lists) for writing cases and judging results |
 
 ## Helper scripts
@@ -128,4 +186,6 @@ Run them from the project root (`d:\qa-agent`). They import the project's own he
 | `scripts/read-doc.ts` | Document text (DOCX/XLSX/CSV/TXT/PDF), or `--cases` to import a test-case sheet |
 | `scripts/export-cases.ts` | `suite.json` to the standard Excel workbook plus CSV |
 | `scripts/write-report.ts` | `results.json` plus the step logs to the HTML, PDF and CSV report, with detailed discrepancy cards and Download buttons. It makes the shareable HTML light automatically. |
+| `scripts/review-bugs.ts` | Review gate: `<runDir>/review.html` with a tick box, severity and note per finding, before the final report (step 6a) |
+| `scripts/apply-review.ts` | Applies the saved review decisions and writes the final report: rejected findings removed, their cases marked `not-a-bug` |
 | `scripts/lighten-report.ts` | Makes an existing `report-share.html` (and its PDF) light enough for any browser to open: WebP screenshots, each stored once, loaded as they scroll into view. Run `lighten-report.ts <runDir>` on reports made before this step existed. |
