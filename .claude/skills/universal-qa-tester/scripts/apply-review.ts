@@ -20,8 +20,9 @@
  *  - blocked cases: the decisions file's "blocked" part ({show, cases:[{case, keep, reason}]}) decides them.
  *    show false removes every blocked case from the report; keep false removes that case; the reason
  *    (possibly reworded by the reviewer) becomes the case's actual result "Blocked: <reason>"
- *  - core business functions: the decisions file's "core" (case numbers ticked "Core") sets "core": true on
- *    those cases and removes it from the others; a failed core case fails the run in the report
+ *  - core functionality: the decisions file's "core" (failed case numbers the QA engineer ticked) sets
+ *    "core": true on those cases and removes it from all others; a failed core case makes the run FAILED
+ *    even when it meets the 90% benchmark. Without a "core" list no case is core.
  *  - anything excluded is removed entirely: rejected findings, their reviewer notes and removed blocked cases
  *    are not mentioned, counted or listed in the report (only review-summary.md, which stays local, lists them)
  *  - writes results.json and runs write-report.ts, so report-share.html, report.pdf, report.html and
@@ -64,8 +65,8 @@ function main() {
   const j = JSON.parse(fs.readFileSync(all, "utf8")) as { description?: string; results: Res[]; [k: string]: unknown };
   const kept: string[] = [], rejected: string[] = [], changed: string[] = [], statusChanged: string[] = [];
   let unreviewed = 0;
-  if (Array.isArray(dec.core)) {
-    const core = new Set(dec.core);
+  {
+    const core = new Set(Array.isArray(dec.core) ? dec.core : []);
     for (const r of j.results) { if (core.has(r.case ?? -1)) r.core = true; else delete r.core; }
   }
   // Blocked cases first: removed ones leave the report entirely, kept ones carry the reviewer's reason.

@@ -93,29 +93,13 @@ Field rules (from the `ManualCase` schema):
 | `testData` | Values to use, or empty |
 | `expected` | Specific and observable. Prefix `ASSUMPTION:` when the documents don't state it |
 | `source` | `document`, `design`, `live-app` or `assumption`: where the expectation comes from |
-| `core` | `true` when the case checks a **basic business function** the module exists for; otherwise leave it out. See below |
-
-### Core business functions (`core: true`)
-
-A high pass percentage means nothing if a basic business question fails. Mark as core the cases a user
-would call "the module doesn't work" if they failed:
-- the main questions or actions the module exists for (for a buyer chatbot: pending orders, order status,
-  quote, product and shipment counts, account manager, basic terms such as FOB or MOQ, how-to guide answers)
-- the same basic questions in every language the requirement says is supported
-- the business rules that protect data and the marketplace: never showing another buyer's data, never
-  revealing supplier contact details
-- the minimum to use the module at all, such as opening it and sending a message
-
-Do not mark cosmetic, wording, rare-edge or nice-to-have cases as core. Copy `core` into results.json for
-each case. If any core case fails, the report says FAILED whatever the pass percentage, and the user
-confirms or changes the core list on the review page.
 
 For a Jira ticket, also put the ticket key in `about`, and reference acceptance criteria in titles where it
 helps, e.g. "AC2: ...".
 
 ## Presenting for approval
 
-Show the summary, then one table per section (ID | Title | Type | Priority | Core | Expected), then the gaps as
+Show the summary, then one table per section (ID | Title | Type | Priority | Expected), then the gaps as
 numbered open questions. Ask the user to approve all, approve by section or id, or edit. Keep the approved
 set in `suite.json`. Drop unapproved cases, or mark them in a sentence to the user.
 

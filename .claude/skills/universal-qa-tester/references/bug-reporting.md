@@ -147,8 +147,8 @@ cross-verifies each one before the report is final (SKILL.md step 6a):
    and changed. The unreviewed findings stay in `results-all.json` for a later re-review.
    Anything excluded is removed entirely from the report (no mention, count or note); hidden blocked
    cases leave it too. Kept blocked cases appear in a "Blocked test cases" table with their reason.
-4. The report's **Exit criteria** section gives release readiness: pass rate of executed cases at least
-   95% (pass ÷ (pass + fail)), no open critical or major bug, every high-priority case executed.
+4. The report's **Overall result**: pass percentage against the 90% benchmark, and FAILED if the user ticked
+   any failed case as core functionality on the review page (the report names those cases).
 
 Bug write-ups and Jira tickets are drafted only for findings the user kept.
 

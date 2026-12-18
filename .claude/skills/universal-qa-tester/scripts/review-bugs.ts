@@ -13,8 +13,9 @@
  *  - a "Blocked test cases" section: a switch "Show blocked test cases in the final report" (on by default)
  *    and, per blocked case, a "Keep in the report" tick box and its reason (editable). A blocked case that is
  *    switched off is removed from the final report entirely.
- *  - a "Core business functions" section: every case with a tick box "Core"; ticked = a basic business function
- *    (pre-ticked from "core": true in results). A failed core case fails the whole run whatever the percentage.
+ *  - a "Core functionality" section: every FAILED case with a tick box, unticked by default. The QA engineer
+ *    ticks the failed cases that are core functionality; any ticked one makes the run FAILED even when it
+ *    meets the 90% benchmark, and the report names it. Claude never ticks these.
  * Then run apply-review.ts to write the final report from the kept findings only. Whatever is unticked is
  * removed from the report entirely: it is not mentioned, counted or listed anywhere in it.
  *
@@ -90,14 +91,15 @@ function main() {
 <p class="small">Untick to remove every blocked case from the final report entirely (not listed, not counted). Or untick single cases below. You can reword the reason each one was blocked.</p></div>
 <div id="blockedList">${blockedCards}</div>` : "";
 
-  const all = raw.results ?? [];
-  const coreSection = `
-<h2 class="sect">Core business functions</h2>
-<div class="intro"><p class="small" style="margin:0 0 8px">Tick every case that checks a <b>basic business function</b> the module exists for (for example
-"Show my pending orders"). If any ticked case fails, the run is <b>FAILED whatever the pass percentage</b>. Pre-ticked: Claude's suggestion.</p>
-<table class="core"><thead><tr><th>Core</th><th>Test case</th><th>Status</th></tr></thead><tbody>${all
-    .map((r) => `<tr><td><input type="checkbox" class="ck" data-case="${esc(r.case)}"${r.core ? " checked" : ""}></td><td>${esc(r.title)}</td><td class="st ${esc(r.status)}">${esc(r.status)}</td></tr>`)
-    .join("")}</tbody></table></div>`;
+  const failed = (raw.results ?? []).filter((r) => r.status === "fail");
+  const coreSection = failed.length ? `
+<h2 class="sect">Core functionality: your decision (${failed.length} failed case${failed.length === 1 ? "" : "s"})</h2>
+<div class="intro"><p class="small" style="margin:0 0 8px">Tick a failed case only if it is <b>core functionality</b> (a main business function).
+If you tick any, the final result is <b>FAILED</b> even if the run meets the 90% benchmark, and the report says it failed because of these cases.
+Leave all unticked to let the 90% benchmark decide. A case whose findings you untick above is no longer failed, so its tick does not count.</p>
+<table class="core"><thead><tr><th>Core</th><th>Failed test case</th><th>Finding(s)</th></tr></thead><tbody>${failed
+    .map((r) => `<tr><td><input type="checkbox" class="ck" data-case="${esc(r.case)}"></td><td>${esc(r.title)}</td><td>${esc((r.discrepancies ?? []).map((d) => d.title).join("; "))}</td></tr>`)
+    .join("")}</tbody></table></div>` : "";
 
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Review findings - ${esc(raw.module ?? run)}</title>
@@ -147,15 +149,15 @@ const showB=document.getElementById("showBlocked"), blist=document.getElementByI
 const saved=JSON.parse(localStorage.getItem(KEY)||"{}");
 for(const c of cards){const s=saved[c.dataset.id];if(s){c.querySelector(".k").checked=s.keep;c.querySelector(".s").value=s.severity;c.querySelector(".n").value=s.note||"";}}
 const cks=[...document.querySelectorAll(".ck")];
-if(Array.isArray(saved.__core))for(const c of cks)c.checked=saved.__core.includes(Number(c.dataset.case));
+if(Array.isArray(saved.__coreFailed))for(const c of cks)c.checked=saved.__coreFailed.includes(Number(c.dataset.case));
 function cstate(){return cks.filter(c=>c.checked).map(c=>Number(c.dataset.case));}
 const sb=saved.__blocked;if(sb&&showB){showB.checked=sb.show;for(const c of bcards){const x=(sb.cases||[]).find(y=>String(y.case)===c.dataset.case);if(x){c.querySelector(".bk").checked=x.keep;c.querySelector(".br").value=x.reason;}}}
 function bstate(){return{show:showB?showB.checked:true,cases:bcards.map(c=>({case:Number(c.dataset.case),keep:c.querySelector(".bk").checked,reason:c.querySelector(".br").value.trim()}))};}
 function state(){const d={};for(const c of cards)d[c.dataset.id]={keep:c.querySelector(".k").checked,severity:c.querySelector(".s").value,note:c.querySelector(".n").value.trim()};return d;}
-function refresh(){const d=state();localStorage.setItem(KEY,JSON.stringify({...d,__blocked:bstate(),__core:cstate()}));let k=0;for(const c of cards){const on=d[c.dataset.id].keep;c.classList.toggle("rejected",!on);if(on)k++;}
+function refresh(){const d=state();localStorage.setItem(KEY,JSON.stringify({...d,__blocked:bstate(),__coreFailed:cstate()}));let k=0;for(const c of cards){const on=d[c.dataset.id].keep;c.classList.toggle("rejected",!on);if(on)k++;}
 const b=bstate();for(const c of bcards)c.classList.toggle("rejected",!c.querySelector(".bk").checked);if(blist)blist.classList.toggle("off",!b.show);
 const kb=b.show?b.cases.filter(x=>x.keep).length:0;
-document.getElementById("count").textContent=k+" of "+cards.length+" kept as bugs"+(bcards.length?" · "+kb+" of "+bcards.length+" blocked cases shown":"")+" · "+cstate().length+" core";}
+document.getElementById("count").textContent=k+" of "+cards.length+" kept as bugs"+(bcards.length?" · "+kb+" of "+bcards.length+" blocked cases shown":"")+(cks.length?" · "+cstate().length+" core failed":"");}
 document.addEventListener("input",refresh);document.addEventListener("change",refresh);
 document.getElementById("all").onclick=()=>{cards.forEach(c=>c.querySelector(".k").checked=true);refresh();};
 document.getElementById("none").onclick=()=>{cards.forEach(c=>c.querySelector(".k").checked=false);refresh();};

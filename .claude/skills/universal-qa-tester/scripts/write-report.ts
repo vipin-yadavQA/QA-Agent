@@ -4,12 +4,10 @@
  *  - every step of every case with its screenshot, merged from the logs browser.ts writes (timeline/NN.jsonl)
  *  - a "Discrepancy details" section: one card per discrepancy with steps to reproduce, page, test data,
  *    expected vs actual, impact, console/network errors and a large evidence screenshot
- *  - "Exit criteria": release readiness against the team's bar (default: at least 95% of executed cases pass,
- *    no open critical or major bug, every high-priority case executed). Override the pass bar with
- *    "exitCriteria": {"minPassPercent": 90} in results.json.
- *    Core business functions gate: a case with "core": true in results.json is a basic business function
- *    (for example "show my pending orders"). If any core case fails, the run is FAILED whatever the pass
- *    percentage, and a blocked core case means readiness is not met.
+ *  - "Overall result": an exam-sheet style circle with the pass percentage against the 90% benchmark
+ *    (passed ÷ (passed + failed)), and the verdict. Core functionality is the QA engineer's decision: in the
+ *    review they tick the failed cases that are core functionality ("core": true). If any is ticked, the run
+ *    is FAILED even when it meets the benchmark, and the result names those cases.
  *  - "Blocked test cases": each blocked case with the reason it could not run
  *  - "Download HTML report" / "Download PDF" buttons
  *  - report.pdf rebuilt from the final shareable HTML
@@ -33,21 +31,8 @@ const SEVERITIES = ["critical", "major", "minor", "trivial"];
 const KINDS = ["bug", "assumption", "ux", "data"];
 /** "not-a-bug": set by apply-review.ts when the QA engineer rejected every finding of a case (neither pass nor fail). */
 const STATUSES = ["pass", "fail", "blocked", "not-a-bug"];
-/** Default minimum pass rate for the exit criteria (pass ÷ (pass + fail); blocked and not-a-bug not counted). */
-const MIN_PASS_PERCENT = 95;
-/**
- * Typical industry pass-rate benchmarks by module type (references/exit-benchmarks.md). Commonly used exit
- * targets, not a formal standard: shown next to the team's own pass mark for comparison only.
- * The first match on the module/feature name wins; override with "exitCriteria": {"category": "<key>"}.
- */
-const BENCHMARKS = [
-  { key: "security", label: "Security, login and permissions", min: 100, match: /secur|auth|login|sign.?in|permission|role|access control|password|otp/i, why: "a single failure can expose data or accounts" },
-  { key: "payments", label: "Payments, pricing and billing", min: 98, match: /payment|checkout|invoice|billing|wallet|refund|pricing|price|tax/i, why: "money and legal records" },
-  { key: "ai", label: "AI chatbot and assistant features", min: 90, match: /\bai\b|chat ?bot|assistant|llm|copilot|genai|recommend/i, why: "answers are non-deterministic, so some variation is accepted" },
-  { key: "transactional", label: "Core business flows (orders, quotes, approvals)", min: 95, match: /order|approval|quote|rfq|shipment|cart|onboard|registration|catalog|product|supplier|buyer|admin/i, why: "main revenue path for users" },
-  { key: "ui", label: "UI, content and reporting", min: 90, match: /\bui\b|layout|design|dashboard|report|content|accessib|look/i, why: "cosmetic issues rarely block release" },
-  { key: "general", label: "General functional module", min: 95, match: /.*/, why: "common default exit target" },
-];
+/** The pass benchmark: pass ÷ (pass + fail), blocked and not-a-bug not counted. */
+const PASS_BENCHMARK = 90;
 const KIND_TEXT: Record<string, string> = {
   bug: "Bug: the application does not match the specification",
   assumption: "Assumption mismatch: the expected result was an assumption; a person must decide which behaviour is right",
@@ -201,9 +186,7 @@ async function main() {
   };
 
   // Base report from the project's writer (report.html, report-share.html, report.pdf, CSV, JSON).
-  const ec = (raw as { exitCriteria?: { minPassPercent?: number; category?: string } }).exitCriteria;
-  const minPass = Number(ec?.minPassPercent ?? MIN_PASS_PERCENT);
-  const exit = exitCriteria(report, minPass, ec?.category);
+  const exit = exitCriteria(report, PASS_BENCHMARK);
   const html = await writeReport(outDir, report, { shareable: false });
   const htmlName = shareName(report, "html");
   const pdfName = shareName(report, "pdf");
@@ -234,50 +217,36 @@ async function main() {
   const bugs = results.reduce((n, r) => n + r.discrepancies.length, 0);
   const steps = results.reduce((n, r) => n + (r.timeline ?? []).filter((t) => t.kind === "action").length, 0);
   console.log(`${results.length} case(s): ${counts.pass} pass, ${counts.fail} fail, ${counts.blocked} blocked${counts["not-a-bug"] ? `, ${counts["not-a-bug"]} not a bug (reviewed)` : ""}; ${bugs} discrepancy/ies; ${steps} logged step(s) with screenshots.`);
-  const bd = exit.score.rate - exit.bench.min;
-  console.log(`Industry benchmark (${exit.bench.label}): ${exit.bench.min}%; this run ${exit.score.rate.toFixed(1)}%: ${bd >= 0 ? "meets" : "below"} it (${bd >= 0 ? "+" : ""}${bd.toFixed(1)} points).`);
-  if (!exit.core.total) console.log(`WARNING no case is marked "core": true; the core business functions gate cannot catch a failed basic question.`);
-  else console.log(`Core business functions: ${exit.core.pass} of ${exit.core.total} passed${exit.core.failed.length ? `; FAILED: ${exit.core.failed.map((f) => f.title.split(":")[0]).join(", ")}` : ""}${exit.core.blocked.length ? `; blocked: ${exit.core.blocked.map((f) => f.title.split(":")[0]).join(", ")}` : ""}.`);
-  console.log(`Exit criteria: ${exit.met ? "MET" : "NOT MET"}. ${exit.rows.map((r) => `${r.name}: ${r.actual} (${r.ok ? "met" : "not met"})`).join("; ")}.`);
+  console.log(`Overall: ${exit.passed ? "PASSED" : "FAILED"}. ${exit.message}`);
 }
 
-interface Bench { key: string; label: string; min: number; why: string }
-interface Core { total: number; pass: number; failed: { i: number; title: string }[]; blocked: { i: number; title: string }[] }
-interface Exit { bench: Bench; core: Core; met: boolean; rows: { name: string; target: string; actual: string; ok: boolean }[]; score: { pass: number; of: number; rate: number; min: number } }
+interface Exit { passed: boolean; rateOk: boolean; message: string; coreFailed: { i: number; title: string }[]; score: { pass: number; of: number; rate: number; min: number } }
 
-/** Release readiness. Pass rate = pass ÷ (pass + fail): blocked and not-a-bug cases are neither. */
-function exitCriteria(report: RunReport, minPass: number, category?: string): Exit {
-  const name = `${report.module ?? ""} ${report.feature ?? ""}`;
-  const b = BENCHMARKS.find((x) => x.key === category) ?? BENCHMARKS.find((x) => x.match.test(name))!;
-  const bench = { key: b.key, label: b.label, min: b.min, why: b.why };
-  // Core business functions: a basic business question that fails sinks the run, whatever the percentage.
-  const isCore = (r: TestResult) => Boolean((r as { core?: boolean }).core);
-  const coreList = report.results.map((r, i) => ({ r, i })).filter(({ r }) => isCore(r));
-  const core: Core = {
-    total: coreList.length,
-    pass: coreList.filter(({ r }) => r.status === "pass" || (r.status as string) === "not-a-bug").length,
-    failed: coreList.filter(({ r }) => r.status === "fail").map(({ r, i }) => ({ i, title: r.title })),
-    blocked: coreList.filter(({ r }) => r.status === "blocked").map(({ r, i }) => ({ i, title: r.title })),
-  };
+/**
+ * Overall result. Pass rate = pass ÷ (pass + fail): blocked and not-a-bug cases are neither.
+ * PASSED needs the benchmark AND no failed case the QA engineer marked as core functionality in the review.
+ */
+function exitCriteria(report: RunReport, min: number): Exit {
   const n = (s: string) => report.results.filter((r) => (r.status as string) === s).length;
   const pass = n("pass"), fail = n("fail");
   const rate = pass + fail ? (pass / (pass + fail)) * 100 : 0;
-  const all = report.results.flatMap((r) => r.discrepancies);
-  const crit = all.filter((d) => d.severity === "critical").length, major = all.filter((d) => d.severity === "major").length;
-  const high = report.results.filter((r) => r.priority === "high" || r.priority === "critical");
-  const highBlocked = high.filter((r) => r.status === "blocked").length;
-  const rows = [
-    {
-      name: "Core business functions (basic questions the module exists for)",
-      target: "all pass (0 failed, 0 blocked)",
-      actual: core.total ? `${core.pass} of ${core.total} passed, ${core.failed.length} failed, ${core.blocked.length} blocked` : "no case marked core",
-      ok: core.failed.length === 0 && core.blocked.length === 0,
-    },
-    { name: "Pass rate of executed cases", target: `at least ${minPass}%`, actual: pass + fail ? `${rate.toFixed(1)}% (${pass} of ${pass + fail} passed)` : "no case executed", ok: pass + fail > 0 && rate >= minPass },
-    { name: "Open critical or major bugs", target: "0", actual: `${crit + major} (${crit} critical, ${major} major)`, ok: crit + major === 0 },
-    { name: "High-priority cases executed", target: "all (0 blocked)", actual: `${high.length - highBlocked} of ${high.length} executed, ${highBlocked} blocked`, ok: highBlocked === 0 },
-  ];
-  return { bench, core, met: rows.every((r) => r.ok), rows, score: { pass, of: pass + fail, rate, min: minPass } };
+  const pct = `${Number.isInteger(rate) ? rate : rate.toFixed(1)}%`;
+  const coreFailed = report.results
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => r.status === "fail" && (r as { core?: boolean }).core)
+    .map(({ r, i }) => ({ i, title: r.title }));
+  const rateOk = pass + fail > 0 && rate >= min;
+  const passed = rateOk && !coreFailed.length;
+  const ids = coreFailed.map((c) => c.title.split(":")[0]).join(", ");
+  const these = coreFailed.length === 1 ? "this core functionality test case" : "these core functionality test cases";
+  const message = !(pass + fail)
+    ? "No case was executed."
+    : passed
+      ? `The run meets the ${min}% benchmark (${pct}) and no core functionality test case failed.`
+      : rateOk
+        ? `Overall failed because ${these} failed: ${ids}. The run passed the basic benchmark (${pct} against ${min}%) but did not pass the core functionality.`
+        : `Overall failed: ${pct} is below the ${min}% benchmark.${coreFailed.length ? ` Core functionality also failed: ${ids}.` : ""}`;
+  return { passed, rateOk, message, coreFailed, score: { pass, of: pass + fail, rate, min } };
 }
 
 /** The project's own shareable HTML (screenshots embedded), produced by src/report.ts exportShareable. */
@@ -375,33 +344,27 @@ function enhance(doc: string, report: RunReport, logged: LoggedEntry[][], outDir
     out = out.replace(/(\d+) blocked\./, `$1 blocked, ${reviewed} not a bug (reviewed by QA).`);
     out = out.replace('<div class="card"><span class="muted">Discrepancies</span>', `<div class="card"><span class="muted">Not a bug (reviewed)</span><b class="status-not-a-bug">${reviewed}</b></div><div class="card"><span class="muted">Discrepancies</span>`);
   }
-  // Exit criteria and the blocked cases with their reasons, right after the summary cards.
-  // Exam-sheet style score: pass percentage in a circle, passed/executed under it, PASSED or FAILED against the pass mark.
-  const sc = exit.score;
-  const co = exit.core;
-  const coreFailed = co.failed.length > 0;
-  // PASSED needs both: the pass mark AND no failed core business function.
-  const passed = sc.of > 0 && sc.rate >= sc.min && !coreFailed;
+  // Overall result and the blocked cases with their reasons, right after the summary cards.
+  // Exam-sheet style score: pass percentage in a circle, passed/executed under it, PASSED or FAILED.
+  const sc = exit.score, passed = exit.passed, cf = exit.coreFailed;
   const pct = sc.of ? `${Number.isInteger(sc.rate) ? sc.rate : sc.rate.toFixed(1)}%` : "–";
-  const scoreHtml = `<div class="score${passed ? " pass" : ""}" style="--p:${sc.rate.toFixed(1)}" role="img" aria-label="Pass rate ${pct}, ${sc.pass} of ${sc.of}, ${passed ? "passed" : "failed"}"><div class="in"><span class="pct">${pct}</span><span class="frac">${sc.pass} / ${sc.of}</span><span class="word">${passed ? "PASSED" : "FAILED"}</span><span class="mark">${coreFailed ? `<b class="nok">${co.failed.length} core failed</b>` : `pass mark ${sc.min}%`}</span><span class="mark">industry ${exit.bench.min}%</span></div></div>`;
-  const bn = exit.bench, diff = sc.rate - bn.min, meets = sc.of > 0 && diff >= 0;
-  const benchHtml = `<table class="bench"><thead><tr><th>Comparison</th><th>Pass %</th><th>This run</th></tr></thead><tbody>
-<tr><td>Team pass mark${coreFailed ? " (and every core function must pass)" : ""}</td><td>${sc.min}%</td><td class="${passed ? "ok" : "nok"}">${pct} · ${passed ? "Passed" : "Failed"}</td></tr>
-<tr><td>Industry benchmark: <b>${esc(bn.label)}</b></td><td>${bn.min}%</td><td class="${meets ? "ok" : "nok"}">${pct} · ${sc.of ? `${meets ? "Meets" : "Below"} benchmark (${diff >= 0 ? "+" : ""}${diff.toFixed(1)} points)` : "–"}</td></tr></tbody></table>
-<p class="muted small">Industry benchmark for this module type: ${bn.min}% (${esc(bn.why)}). These benchmarks are commonly used exit targets, not a formal standard; ISTQB and IEEE 829 leave the figure to each team. Release readiness uses the team pass mark.${coreFailed ? " Meeting a percentage does not make up for a failed core business function." : ""}</p>`;
-  const exitHtml = `<h2>Exit criteria</h2><section class="exit${exit.met ? " met" : ""}"><div class="exit-top">${scoreHtml}<div><p class="big">Pass percentage: <b class="${passed ? "ok" : "nok"}">${pct} (${sc.pass} of ${sc.of} executed cases passed) · ${passed ? "PASSED" : "FAILED"}</b></p>
-<p class="big">Core business functions: <b class="${coreFailed || co.blocked.length ? "nok" : "ok"}">${co.total ? `${co.pass} of ${co.total} passed` : "none marked"}</b>${coreFailed ? ` · <b class="nok">FAILED: a basic business function does not work, so the run fails whatever the percentage</b>` : ""}</p>
-${coreFailed || co.blocked.length ? `<div class="corefail">${coreFailed ? `<b>Core business functions that failed (${co.failed.length})</b><ul>${co.failed.map((f) => `<li><a href="#t${f.i + 1}">${esc(f.title)}</a></li>`).join("")}</ul>` : ""}${co.blocked.length ? `<b>Core business functions not verified (blocked, ${co.blocked.length})</b><ul>${co.blocked.map((f) => `<li><a href="#t${f.i + 1}">${esc(f.title)}</a></li>`).join("")}</ul>` : ""}</div>` : ""}<p class="big">Release readiness: <span class="${exit.met ? "ok" : "nok"}">${exit.met ? "Met" : "Not met"}</span></p>${benchHtml}</div></div>
-<div class="table-wrap"><table><thead><tr><th>Criterion</th><th>Target</th><th>Actual</th><th>Result</th></tr></thead><tbody>${exit.rows
-    .map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.target)}</td><td>${esc(r.actual)}</td><td class="${r.ok ? "ok" : "nok"}">${r.ok ? "Met" : "Not met"}</td></tr>`)
-    .join("")}</tbody></table></div>
-<p class="muted small">Pass rate = passed ÷ (passed + failed). Blocked cases and cases marked "not a bug" in the QA review count as neither.</p></section>`;
+  const scoreHtml = `<div class="score${passed ? " pass" : ""}" style="--p:${sc.rate.toFixed(1)}" role="img" aria-label="Pass rate ${pct}, ${sc.pass} of ${sc.of}, ${passed ? "passed" : "failed"}"><div class="in"><span class="pct">${pct}</span><span class="frac">${sc.pass} / ${sc.of}</span><span class="word">${passed ? "PASSED" : "FAILED"}</span><span class="mark">benchmark ${sc.min}%</span>${cf.length ? `<span class="mark"><b class="nok">${cf.length} core failed</b></span>` : ""}</div></div>`;
+  const exitHtml = `<h2>Overall result</h2><section class="exit${passed ? " met" : ""}"><div class="exit-top">${scoreHtml}<div>
+<p class="big">Overall: <b class="${passed ? "ok" : "nok"}">${passed ? "PASSED" : "FAILED"}</b></p>
+<p>${esc(exit.message)}</p>
+<div class="table-wrap"><table class="bench"><thead><tr><th>Check</th><th>Target</th><th>This run</th><th>Result</th></tr></thead><tbody>
+<tr><td>Pass percentage</td><td>at least ${sc.min}%</td><td>${pct} (${sc.pass} of ${sc.of} executed cases passed)</td><td class="${exit.rateOk ? "ok" : "nok"}">${exit.rateOk ? "Passed" : "Failed"}</td></tr>
+<tr><td>Core functionality (decided in QA review)</td><td>no core case failed</td><td>${cf.length ? `${cf.length} core case(s) failed` : "none failed"}</td><td class="${cf.length ? "nok" : "ok"}">${cf.length ? "Failed" : "Passed"}</td></tr>
+</tbody></table></div>
+${cf.length ? `<div class="corefail"><b>Core functionality test case${cf.length === 1 ? "" : "s"} that failed (${cf.length})</b><ul>${cf.map((f) => `<li><a href="#t${f.i + 1}">${esc(f.title)}</a></li>`).join("")}</ul></div>` : ""}
+<p class="muted small">Pass percentage = passed ÷ (passed + failed). Blocked cases and cases marked "not a bug" in the QA review count as neither. Which failed cases are core functionality is decided by the QA engineer in the review.</p></div></div></section>`;
   const blocked = report.results.map((r, i) => ({ r, i })).filter(({ r }) => r.status === "blocked");
   const blockedHtml = blocked.length
     ? `<h2>Blocked test cases (${blocked.length})</h2><div class="table-wrap"><table><thead><tr><th>Test case</th><th>Priority</th><th>Why it could not be run</th></tr></thead><tbody>${blocked
         .map(({ r, i }) => `<tr><td><a href="#t${i + 1}">${esc(r.title)}</a></td><td>${esc(r.priority)}</td><td>${esc(r.actual.replace(/^\s*blocked\s*[:.-]\s*/i, ""))}</td></tr>`)
         .join("")}</tbody></table></div>`
     : "";
+  out = out.replace(/<p class="big">Overall: [^<]*<\/p>/, `<p class="big">Overall: <b class="${passed ? "ok" : "nok"}">${passed ? "PASSED" : "FAILED"}</b></p><p>${esc(exit.message)}</p>`);
   const summaryEnd = out.indexOf("<h2>Discrepancies</h2>");
   const at = summaryEnd >= 0 ? summaryEnd : out.indexOf("<h2>Discrepancy details</h2>");
   if (at >= 0) out = `${out.slice(0, at)}${exitHtml}${blockedHtml}${out.slice(at)}`;

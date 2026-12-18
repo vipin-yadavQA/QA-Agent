@@ -128,26 +128,22 @@ or Jira tickets before this review is done**, even if the user only asks for "th
 4. Report the final counts (including "not a bug (reviewed)"), the **exit criteria** result, the confirmed
    bugs by severity, the blocked cases with their reasons, and the full paths. Only now draft bug write-ups, for confirmed bugs only.
 
-### Exit criteria (every report)
+### Overall result (every report)
 
-write-report.ts adds an **Exit criteria** section: an exam-sheet style score circle (pass percentage in bold,
-"passed / executed", PASSED or FAILED against the 95% pass mark) and "Release readiness: Met / Not met".
-All of these must hold:
-0. **Every core business function passes.** Cases with `"core": true` are the basic business functions
-   (see references/test-case-generation.md). **If any core case fails, the run is FAILED whatever the pass
-   percentage**, and the report lists the failed core cases. A blocked core case means readiness is not
-   met. The review page has a "Core business functions" list where the user confirms or changes them.
-1. **Pass rate at least 95%**: passed ÷ (passed + failed). Blocked and `not-a-bug` cases count as neither.
-2. **No open critical or major bug.**
-3. **Every high-priority case executed** (none blocked). A blocked case the user removed in the review
-   counts as waived.
+write-report.ts adds an **Overall result** section: an exam-sheet style circle (pass percentage in bold,
+"passed / executed", PASSED or FAILED) and one sentence explaining the verdict. Details are in
+[references/exit-benchmarks.md](references/exit-benchmarks.md).
 
-The pass bar can be changed per run with `"exitCriteria": {"minPassPercent": 90}` in results.json, only
-when the user asks. Always state the readiness result in chat with the final report.
+1. **Benchmark: 90%.** Pass percentage = passed ÷ (passed + failed). Blocked and `not-a-bug` cases count as
+   neither. There is one benchmark for every module.
+2. **Core functionality is the user's decision, never yours.** Do not mark any case as core. On the review
+   page the user sees every failed case, unticked, and ticks the ones that are core functionality. If any
+   is ticked, the result is FAILED even when the run meets 90%, and the report says so: "Overall failed
+   because these core functionality test cases failed: … The run passed the basic benchmark (x% against
+   90%) but did not pass the core functionality."
+3. With nothing ticked, 90% or more is PASSED and below 90% is FAILED.
 
-The same section compares the pass percentage with a **typical industry benchmark for the module type**
-(for example AI chatbot 90%, payments 98%, security 100%), shown for comparison only. The table, the
-keyword matching and the honesty note are in [references/exit-benchmarks.md](references/exit-benchmarks.md).
+In chat, give the percentage, the verdict and its sentence exactly as the report states it.
 
 If a later change of scope removes findings (for example "deferred to version 2"), make the change in
 `results-all.json`, rebuild the review page and let the user review again.
@@ -171,7 +167,7 @@ consolidated table: ticket, cases run, pass/fail/blocked, discrepancies, report 
 | [references/portal-configurations.md](references/portal-configurations.md) | Choosing or adding a portal, login problems |
 | [references/bug-reporting.md](references/bug-reporting.md) | Writing results, the report and bug write-ups (step 6) |
 | [references/safety-rules.md](references/safety-rules.md) | Always, before touching a browser |
-| [references/exit-benchmarks.md](references/exit-benchmarks.md) | Reporting the pass percentage against the team mark and the industry benchmark for the module type |
+| [references/exit-benchmarks.md](references/exit-benchmarks.md) | The 90% benchmark and the user-decided core functionality rule behind the overall result |
 | [references/pactap-business-rules.md](references/pactap-business-rules.md) | Always: confirmed Pactap rules (pending orders, counting lists) for writing cases and judging results |
 
 ## Helper scripts
