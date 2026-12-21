@@ -65,6 +65,13 @@ Pactap lists load more rows as you scroll, both the dashboard columns and the ta
 
 ## Testing the Pactap AI chatbot (buyer portal)
 
+- **Supplier identity is never shown (confirmed business rule).** The chatbot must never reveal a
+  supplier's contact details (phone, address, website, social), name, email ID or certificates. It may
+  show the Supplier ID (for example V775258) and non-identifying attributes such as location. A refusal or
+  an answer limited to Supplier IDs is a **pass**. Never report the missing names, contacts or
+  certificates as a bug or a gap. Showing any of them **is** a bug (critical: it breaks the marketplace
+  model). Write expected results for supplier cases to match this rule.
+
 - **Rate limit: 80 questions per hour.** Keep a rolling count of the questions you send (for example one
   line per question in `<runDir>/sent.log` with its time) and stay at **78 or fewer in any 60 minutes**;
   wait when you reach it. A full 145-case sheet takes about 3 hours at this pace. Tell the user the

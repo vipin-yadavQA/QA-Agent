@@ -142,6 +142,9 @@ write-report.ts adds an **Overall result** section: an exam-sheet style circle (
    because these core functionality test cases failed: … The run passed the basic benchmark (x% against
    90%) but did not pass the core functionality."
 3. With nothing ticked, 90% or more is PASSED and below 90% is FAILED.
+4. **QA assessment band** (shown, highlighted, under the verdict): 95% or above "Good, subject to critical
+   checks"; 90–94% "Acceptable with known limitations"; 80–89% "Needs improvement"; below 80%
+   "Significant improvement required". These are internal release criteria, not an industry standard.
 
 In chat, give the percentage, the verdict and its sentence exactly as the report states it.
 

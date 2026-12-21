@@ -23,6 +23,21 @@ are core functionality. apply-review.ts sets `"core": true` on those cases only.
 The same verdict replaces the base report's "Overall:" line at the top, so the report never shows two
 different verdicts.
 
+## QA assessment bands
+
+The report also shows the team's internal release criteria and highlights the band the run falls in. There
+is no universally accepted industry-standard pass percentage for AI chatbots, and the report says so.
+
+| Pass percentage | QA assessment |
+|---|---|
+| 95% or above | Good, subject to critical checks |
+| 90–94% | Acceptable with known limitations |
+| 80–89% | Needs improvement |
+| Below 80% | Significant improvement required |
+
+The band is an assessment, not the verdict. PASSED or FAILED still comes from the 90% benchmark and the
+core functionality decision.
+
 ## In chat
 
-Give the percentage, the verdict and its sentence exactly as the report states them.
+Give the percentage, the verdict and its sentence exactly as the report states them, and the QA assessment band.

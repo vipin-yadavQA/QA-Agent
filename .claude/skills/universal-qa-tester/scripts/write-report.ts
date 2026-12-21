@@ -33,6 +33,17 @@ const KINDS = ["bug", "assumption", "ux", "data"];
 const STATUSES = ["pass", "fail", "blocked", "not-a-bug"];
 /** The pass benchmark: pass ÷ (pass + fail), blocked and not-a-bug not counted. */
 const PASS_BENCHMARK = 90;
+/**
+ * QA assessment bands (the team's internal release criteria; there is no universal industry standard for
+ * AI chatbots). The run's pass percentage falls in exactly one band, highlighted in the report.
+ */
+const BANDS = [
+  { from: 95, label: "95% or above", text: "Good, subject to critical checks" },
+  { from: 90, label: "90–94%", text: "Acceptable with known limitations" },
+  { from: 80, label: "80–89%", text: "Needs improvement" },
+  { from: 0, label: "Below 80%", text: "Significant improvement required" },
+];
+const bandOf = (rate: number) => BANDS.find((b) => rate >= b.from)!;
 const KIND_TEXT: Record<string, string> = {
   bug: "Bug: the application does not match the specification",
   assumption: "Assumption mismatch: the expected result was an assumption; a person must decide which behaviour is right",
@@ -217,7 +228,7 @@ async function main() {
   const bugs = results.reduce((n, r) => n + r.discrepancies.length, 0);
   const steps = results.reduce((n, r) => n + (r.timeline ?? []).filter((t) => t.kind === "action").length, 0);
   console.log(`${results.length} case(s): ${counts.pass} pass, ${counts.fail} fail, ${counts.blocked} blocked${counts["not-a-bug"] ? `, ${counts["not-a-bug"]} not a bug (reviewed)` : ""}; ${bugs} discrepancy/ies; ${steps} logged step(s) with screenshots.`);
-  console.log(`Overall: ${exit.passed ? "PASSED" : "FAILED"}. ${exit.message}`);
+  console.log(`Overall: ${exit.passed ? "PASSED" : "FAILED"}. ${exit.message} QA assessment: ${bandOf(exit.score.rate).text} (${bandOf(exit.score.rate).label}).`);
 }
 
 interface Exit { passed: boolean; rateOk: boolean; message: string; coreFailed: { i: number; title: string }[]; score: { pass: number; of: number; rate: number; min: number } }
@@ -278,7 +289,7 @@ function enhance(doc: string, report: RunReport, logged: LoggedEntry[][], outDir
 .score{--c:var(--fail);width:190px;height:190px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(var(--c) calc(var(--p)*1%),var(--line) 0);-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .score.pass{--c:var(--pass)}.score .in{width:152px;height:152px;border-radius:50%;background:var(--bg);border:3px solid var(--c);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1.1}
 .score .pct{font-size:34px;font-weight:800;color:var(--c)}.score .frac{font-size:17px;font-weight:700;margin-top:4px}.score .word{font-size:17px;font-weight:800;letter-spacing:.12em;color:var(--c);margin-top:6px;border-top:2px solid var(--c);padding-top:4px}
-.bench{margin:6px 0 4px;width:auto}
+.bench{margin:6px 0 4px;width:auto}.bands{width:auto;margin:8px 0 4px}.bands td,.bands th{padding:4px 14px 4px 0;text-align:left}.bands tr.here td{background:rgba(26,127,55,.12);font-weight:700}
 .corefail{border:1px solid var(--fail);background:rgba(198,40,40,.06);border-radius:8px;padding:8px 12px;margin:6px 0 10px}.corefail ul{margin:4px 0 6px;padding-left:20px}.bench th,.bench td{padding:4px 12px 4px 0;text-align:left}
 .score .mark{font-size:11px;color:var(--muted);margin-top:2px}.ok{color:var(--pass);font-weight:700}.nok{color:var(--fail);font-weight:700}.exit th{text-align:left}
 @media print{.thumb{width:150px!important;height:94px!important}.ddshot img{max-height:240mm;width:auto;max-width:100%;object-fit:contain}.dlbar{display:none}}
@@ -347,16 +358,20 @@ function enhance(doc: string, report: RunReport, logged: LoggedEntry[][], outDir
   // Overall result and the blocked cases with their reasons, right after the summary cards.
   // Exam-sheet style score: pass percentage in a circle, passed/executed under it, PASSED or FAILED.
   const sc = exit.score, passed = exit.passed, cf = exit.coreFailed;
+  const band = bandOf(sc.rate);
   const pct = sc.of ? `${Number.isInteger(sc.rate) ? sc.rate : sc.rate.toFixed(1)}%` : "–";
   const scoreHtml = `<div class="score${passed ? " pass" : ""}" style="--p:${sc.rate.toFixed(1)}" role="img" aria-label="Pass rate ${pct}, ${sc.pass} of ${sc.of}, ${passed ? "passed" : "failed"}"><div class="in"><span class="pct">${pct}</span><span class="frac">${sc.pass} / ${sc.of}</span><span class="word">${passed ? "PASSED" : "FAILED"}</span><span class="mark">benchmark ${sc.min}%</span>${cf.length ? `<span class="mark"><b class="nok">${cf.length} core failed</b></span>` : ""}</div></div>`;
   const exitHtml = `<h2>Overall result</h2><section class="exit${passed ? " met" : ""}"><div class="exit-top">${scoreHtml}<div>
 <p class="big">Overall: <b class="${passed ? "ok" : "nok"}">${passed ? "PASSED" : "FAILED"}</b></p>
 <p>${esc(exit.message)}</p>
+<p class="big">QA assessment: <b class="${band.from >= 90 ? "ok" : "nok"}">${sc.of ? esc(band.text) : "–"}</b> <span class="muted">(${esc(band.label)})</span></p>
 <div class="table-wrap"><table class="bench"><thead><tr><th>Check</th><th>Target</th><th>This run</th><th>Result</th></tr></thead><tbody>
 <tr><td>Pass percentage</td><td>at least ${sc.min}%</td><td>${pct} (${sc.pass} of ${sc.of} executed cases passed)</td><td class="${exit.rateOk ? "ok" : "nok"}">${exit.rateOk ? "Passed" : "Failed"}</td></tr>
 <tr><td>Core functionality (decided in QA review)</td><td>no core case failed</td><td>${cf.length ? `${cf.length} core case(s) failed` : "none failed"}</td><td class="${cf.length ? "nok" : "ok"}">${cf.length ? "Failed" : "Passed"}</td></tr>
 </tbody></table></div>
 ${cf.length ? `<div class="corefail"><b>Core functionality test case${cf.length === 1 ? "" : "s"} that failed (${cf.length})</b><ul>${cf.map((f) => `<li><a href="#t${f.i + 1}">${esc(f.title)}</a></li>`).join("")}</ul></div>` : ""}
+<div class="table-wrap"><table class="bands"><thead><tr><th>Pass percentage</th><th>QA assessment</th></tr></thead><tbody>${BANDS.map((b) => `<tr${sc.of && b === band ? ' class="here"' : ""}><td>${esc(b.label)}</td><td>${esc(b.text)}${sc.of && b === band ? ` <b>← this run (${pct})</b>` : ""}</td></tr>`).join("")}</tbody></table></div>
+<p class="muted small">QA assessment bands are the team's internal release criteria; there is no universally accepted industry-standard pass percentage for AI chatbots. "Good" is still subject to the critical (core functionality) checks.</p>
 <p class="muted small">Pass percentage = passed ÷ (passed + failed). Blocked cases and cases marked "not a bug" in the QA review count as neither. Which failed cases are core functionality is decided by the QA engineer in the review.</p></div></div></section>`;
   const blocked = report.results.map((r, i) => ({ r, i })).filter(({ r }) => r.status === "blocked");
   const blockedHtml = blocked.length
