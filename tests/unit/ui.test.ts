@@ -106,6 +106,18 @@ test("an API key the provider rejects is reported, not taken for a signed-out us
   }
 });
 
+test("a whole address pasted as the login path is cut down to its path", async () => {
+  const saved = async (loginPath: string) => (await call("admin", "/api/settings/supplier", { baseUrl: "https://supplier.example.com", loginPath, username: "u", password: "p" })).json().loginPath;
+  assert.equal(await saved("https://supplier.example.com/auth/login"), "/auth/login");
+  assert.equal(await saved("auth/login"), "/auth/login");
+  assert.equal(await saved("https://supplier.example.com"), "/login");
+  // Saved by an earlier version, which put a slash in front of the address.
+  const file = path.join(data, ".env.supplier");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^LOGIN_PATH=.*$/m, "LOGIN_PATH=/https://supplier.example.com/auth/login"));
+  const panels = (await call("admin", "/api/settings")).json();
+  assert.equal(panels.find((p: { panel: string }) => p.panel === "supplier").loginPath, "/auth/login");
+});
+
 test("a review of a run without case numbers removes exactly what was rejected and keeps the original", async () => {
   // A step log of another case must not be taken for this one's by its position.
   fs.mkdirSync(path.join(app, "timeline"));

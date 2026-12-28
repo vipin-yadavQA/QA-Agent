@@ -20,9 +20,9 @@ These values are from the `.env.<panel>` files as of 2026-12-09. The files are t
 Keys in each file: `BASE_URL` (site root), `ALLOWED_HOSTS` (comma-separated exact hosts or
 `*.example.com`), `LOGIN_PATH`, `QA_USER`, `QA_PASS`.
 
-**Supplier note:** `.env.supplier` currently has `LOGIN_PATH=/https://stage.supplier.pactap.com/auth/login`,
-which is a full URL pasted after a slash. The helper's login may then open a wrong address. If supplier
-login fails, ask the user to set the login path to `/auth/login` in the QA Agent UI (Settings > Supplier).
+**Login path:** a whole address pasted as `LOGIN_PATH` is cut down to its path when it is read, so
+`/https://stage.supplier.pactap.com/auth/login` in `.env.supplier` works as `/auth/login`. If a login still finds
+no form, ask the user to check the panel's address and login path in the QA Agent UI (Settings).
 Don't edit the file yourself.
 
 ## How login works

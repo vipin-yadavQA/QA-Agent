@@ -32,6 +32,11 @@ function shared(name: string, fallback: string): string {
   return process.env[name] || fallback;
 }
 
+/** The login path; from a whole address pasted in its place, only the path is kept. */
+function loginPathOf(value = ""): string {
+  return value.trim().replace(/^\/*https?:\/\/[^/]*/i, "").replace(/^(?!\/|$)/, "/") || "/login";
+}
+
 function build(panel: Panel) {
   const file = panelFile(panel);
   // Panel settings come only from the panel's file, never from .env or the shell.
@@ -47,7 +52,7 @@ function build(panel: Panel) {
       .map((h) => h.trim().toLowerCase())
       .filter(Boolean),
     login: {
-      path: vars.LOGIN_PATH || "/login",
+      path: loginPathOf(vars.LOGIN_PATH),
       username: vars.QA_USER || "",
       password: vars.QA_PASS || "",
     },
@@ -120,7 +125,7 @@ export function writePanelSettings(panel: Panel, input: PanelSettingsInput) {
   }
   if (!/^https?:$/.test(url.protocol)) throw new Error("The panel URL must start with http:// or https://");
   const pastedPath = url.pathname.replace(/\/$/, "");
-  const loginPath = (input.loginPath?.trim() || pastedPath || "/login").replace(/^(?!\/)/, "/");
+  const loginPath = loginPathOf(input.loginPath?.trim() || pastedPath);
   const current = build(panel);
   const password = input.password ? input.password : current.login.password;
   const allowedHosts = (input.allowedHosts?.trim() || url.hostname)
