@@ -98,7 +98,10 @@ export function loginField(page: Page, name: RegExp) {
 /** Same login flow as tests/global.setup.ts - keep the locators in sync with your app. */
 export async function login(page: Page) {
   await page.goto(config.login.path);
-  await loginField(page, /email|username/i).fill(config.login.username);
+  await loginField(page, /email|username/i).fill(config.login.username).catch((e: Error) => {
+    if (!/Timeout/.test(e.message)) throw e;
+    throw new Error(`No login form found for the ${config.panel} panel at ${page.url()}. Check the site address and login path (${config.login.path}) in Settings.`);
+  });
   await loginField(page, /password/i).fill(config.login.password);
   await page.getByRole("button", { name: /log ?in|sign ?in/i }).click();
   // The session token is stored only once the app redirects away from the login page; callers copy
