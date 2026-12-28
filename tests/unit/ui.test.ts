@@ -7,9 +7,12 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 
-/** The app's server, with runs of both testers in a separate data folder and an AI that never answers. */
+/** The app's server, with runs of both testers in a separate data folder and an AI that never answers, except to reject a bad key. */
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "qa-ui-test-"));
-const ai = http.createServer(() => {});
+const ai = http.createServer((req, res) => {
+  if (req.headers["x-api-key"] !== "bad-key" && req.headers.authorization !== "Bearer bad-key") return;
+  res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }));
+});
 const PORT = 4987;
 const base = `http://127.0.0.1:${PORT}`;
 let server: ReturnType<typeof spawn>;
@@ -42,7 +45,7 @@ before(async () => {
   await new Promise<void>((r) => ai.listen(0, "127.0.0.1", r));
   fs.writeFileSync(path.join(claude, "run.json"), "{}");
   fs.writeFileSync(path.join(app, "results-all.json.bak"), "");
-  const env = { ...process.env, QA_DATA_DIR: data, UI_PORT: String(PORT), UI_BIND: "127.0.0.1", UI_SHARE: "lan", UI_LOCAL_ADMIN: "false", UI_ACCESS_PASSWORD: "team-password", UI_ADMIN_PASSWORD: "admin-password", UI_HOSTS: "", UI_TRUST_PROXY: "", AI_PROVIDER: "openai", AI_BASE_URL: `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`, AI_API_KEY: "k", AI_MODEL: "m", QA_MEMORY: "off" };
+  const env = { ...process.env, QA_DATA_DIR: data, UI_PORT: String(PORT), UI_BIND: "127.0.0.1", UI_SHARE: "lan", UI_LOCAL_ADMIN: "false", UI_ACCESS_PASSWORD: "team-password", UI_ADMIN_PASSWORD: "admin-password", UI_HOSTS: "", UI_TRUST_PROXY: "", AI_PROVIDER: "openai", AI_BASE_URL: `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`, AI_API_KEY: "k", AI_MODEL: "m", ANTHROPIC_BASE_URL: `http://127.0.0.1:${(ai.address() as AddressInfo).port}`, QA_MEMORY: "off" };
   server = spawn(process.execPath, ["--import", "tsx", "src/ui-server.ts"], { env, stdio: "ignore" });
   for (let i = 0; i < 120; i++) {
     if (await fetch(`${base}/api/health`).then((r) => r.ok, () => false)) break;
@@ -88,6 +91,19 @@ test("review, cost and hiding are for the owner", async () => {
   await call("admin", "/api/runs/hide", { source: "claude", id: "buyer-cart-1" });
   assert.equal((await call("team", "/api/bugs")).json().find((b: { title: string }) => b.title === "Badge is wrong").seen, 1);
   await call("admin", "/api/runs/hide", { source: "claude", id: "buyer-cart-1", hidden: false });
+});
+
+test("an API key the provider rejects is reported, not taken for a signed-out user", async () => {
+  // The page answers any 401 by going to the sign-in page, which closed the AI provider window.
+  for (const action of ["models", "test"]) {
+    const res = await call("admin", `/api/settings/ai/${action}`, { provider: "anthropic", apiKey: "bad-key" });
+    assert.equal(res.status, 400, action);
+    assert.match(res.json().error, /rejected this API key/, action);
+  }
+  const baseUrl = `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`;
+  for (const action of ["models", "test"]) {
+    assert.equal((await call("admin", `/api/settings/ai/${action}`, { provider: "openai", baseUrl, apiKey: "bad-key", model: "m" })).status, 400, `openai ${action}`);
+  }
 });
 
 test("a review of a run without case numbers removes exactly what was rejected and keeps the original", async () => {

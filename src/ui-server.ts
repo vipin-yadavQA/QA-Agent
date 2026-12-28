@@ -320,6 +320,19 @@ function aiFromBody(b: Record<string, unknown>, needModel = true): AiSettings {
   };
 }
 
+/**
+ * An AI provider's error, without its HTTP status: passed on as ours, a 401 for a wrong key would
+ * look like "signed out" and send the page to the sign-in screen.
+ */
+async function askProvider<T>(answer: Promise<T>): Promise<T> {
+  try {
+    return await answer;
+  } catch (e) {
+    const { status, message } = e as Error & { status?: number };
+    throw new Error(status === 401 ? "The AI provider rejected this API key. Check that the whole key was copied and that it belongs to the chosen provider." : message);
+  }
+}
+
 function requireReadyPanel(value: unknown) {
   const panel = parsePanel(String(value ?? ""));
   const status = describePanel(panel);
@@ -621,11 +634,11 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, publicAi(aiSettings()));
     }
     if (req.method === "POST" && url.pathname === "/api/settings/ai/models") {
-      return send(res, 200, { models: await listModels(aiFromBody(await readJson(req), false)) });
+      return send(res, 200, { models: await askProvider(listModels(aiFromBody(await readJson(req), false))) });
     }
     if (req.method === "POST" && url.pathname === "/api/settings/ai/test") {
       const s = aiFromBody(await readJson(req));
-      return send(res, 200, await (s.model === "auto" ? testTeam(s) : testConnection(s)));
+      return send(res, 200, await askProvider(s.model === "auto" ? testTeam(s) : testConnection(s)));
     }
     // ---- Email (SMTP) settings (owner only, covered by the check above) ----
     if (req.method === "GET" && url.pathname === "/api/settings/email") return send(res, 200, publicMail(mailSettings()));
