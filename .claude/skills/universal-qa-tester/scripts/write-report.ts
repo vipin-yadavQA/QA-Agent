@@ -4,6 +4,11 @@
  *  - every step of every case with its screenshot, merged from the logs browser.ts writes (timeline/NN.jsonl)
  *  - a "Discrepancy details" section: one card per discrepancy with steps to reproduce, page, test data,
  *    expected vs actual, impact, console/network errors and a large evidence screenshot
+ *  - "Overall result": an exam-sheet style circle with the pass percentage against the 90% benchmark
+ *    (passed ÷ (passed + failed)), and the verdict. Core functionality is the QA engineer's decision: in the
+ *    review they tick the failed cases that are core functionality ("core": true). If any is ticked, the run
+ *    is FAILED even when it meets the benchmark, and the result names those cases.
+ *  - "Blocked test cases": each blocked case with the reason it could not run
  *  - "Download HTML report" / "Download PDF" buttons
  *  - report.pdf rebuilt from the final shareable HTML
  *  - a light shareable file (lighten-report.ts): smaller screenshots, each stored once, set only as they
@@ -24,7 +29,21 @@ import { lazyLocal, lightenHtml } from "./lighten-report.js";
 
 const SEVERITIES = ["critical", "major", "minor", "trivial"];
 const KINDS = ["bug", "assumption", "ux", "data"];
-const STATUSES = ["pass", "fail", "blocked"];
+/** "not-a-bug": set by apply-review.ts when the QA engineer rejected every finding of a case (neither pass nor fail). */
+const STATUSES = ["pass", "fail", "blocked", "not-a-bug"];
+/** The pass benchmark: pass ÷ (pass + fail), blocked and not-a-bug not counted. */
+const PASS_BENCHMARK = 90;
+/**
+ * QA assessment bands (the team's internal release criteria; there is no universal industry standard for
+ * AI chatbots). The run's pass percentage falls in exactly one band, highlighted in the report.
+ */
+const BANDS = [
+  { from: 95, label: "95% or above", text: "Good, subject to critical checks" },
+  { from: 90, label: "90–94%", text: "Acceptable with known limitations" },
+  { from: 80, label: "80–89%", text: "Needs improvement" },
+  { from: 0, label: "Below 80%", text: "Significant improvement required" },
+];
+const bandOf = (rate: number) => BANDS.find((b) => rate >= b.from)!;
 const KIND_TEXT: Record<string, string> = {
   bug: "Bug: the application does not match the specification",
   assumption: "Assumption mismatch: the expected result was an assumption; a person must decide which behaviour is right",
@@ -84,18 +103,29 @@ async function main() {
   const now = new Date().toISOString();
   const logged: LoggedEntry[][] = [];
 
-  const results: TestResult[] = raw.results.map((r, i) => {
+  // A results.json rewritten by an older version of this script: no case numbers, timelines embedded.
+  const legacy = raw.results.every((r) => r.case == null) && raw.results.some((r) => r.timeline?.length);
+  const results: (TestResult & { case?: number })[] = raw.results.map((r, i) => {
     const where = r.title || `result ${i + 1}`;
-    if (!r.status || !STATUSES.includes(r.status)) throw new Error(`${where}: status must be pass, fail or blocked`);
+    if (!r.status || !STATUSES.includes(r.status)) throw new Error(`${where}: status must be pass, fail, blocked or not-a-bug`);
     for (const d of r.discrepancies ?? []) {
       if (!SEVERITIES.includes(d.severity)) throw new Error(`${where}: discrepancy "${d.title}" has severity "${d.severity}" (use ${SEVERITIES.join(", ")})`);
       if (!KINDS.includes(d.kind)) throw new Error(`${where}: discrepancy "${d.title}" has kind "${d.kind}" (use ${KINDS.join(", ")})`);
     }
 
     // Steps logged automatically by browser.ts for this case.
-    const entries = readTimeline(outDir, r.case ?? i + 1);
-    logged.push(entries);
-    let timeline: TimelineEntry[] | undefined = r.timeline?.length ? r.timeline : entries.map(({ label: _l, signals: _s, ...t }) => t);
+    // Results written before the case number was kept have no "case" but carry their timeline: never guess their
+    // step log from the list position (a subset run numbers cases by TC id, so position N is another case's log).
+    const known = (typeof r.case === "number" && !(r as { caseGuessed?: boolean }).caseGuessed) || (!legacy && !r.timeline?.length);
+    const caseN = r.case ?? i + 1;
+    const entries = known ? readTimeline(outDir, caseN) : [];
+    // Discrepancy cards read pages and reproduction steps from the log; an old result's embedded timeline serves.
+    logged.push(entries.length ? entries : ((r.timeline ?? []) as LoggedEntry[]));
+    // The step log from browser.ts is the source of truth when it exists (it reflects a case redone after an
+    // earlier report); a timeline in results.json is used only for cases run without browser.ts.
+    let timeline: TimelineEntry[] = entries.length
+      ? entries.map(({ label: _l, signals: _s, ...t }) => t)
+      : (r.timeline ?? []);
     if (timeline.length && !timeline.some((t) => t.kind === "result")) {
       const last = [...timeline].reverse().find((t) => t.shot);
       timeline = [
@@ -108,10 +138,14 @@ async function main() {
         },
       ];
     }
-    if (!timeline.length) warnings.push(`${where}: no step log found (timeline/${pad(r.case ?? i + 1)}.jsonl); was "browser.ts case --n ${r.case ?? i + 1}" run before its steps?`);
+    if (!timeline.length && known) warnings.push(`${where}: no step log found (timeline/${pad(caseN)}.jsonl); was "browser.ts case --n ${caseN}" run before its steps?`);
 
     // Evidence screenshots: those listed in results.json plus every one taken with browser.ts screenshot.
-    const screenshots = (r.screenshots ?? []).map((s) => ({ label: s.label, file: path.isAbsolute(s.file) ? path.relative(outDir, s.file) : s.file }));
+    const ownShots = `screenshots/${pad(caseN)}/`;
+    const screenshots = (r.screenshots ?? [])
+      .map((s) => ({ label: s.label, file: path.isAbsolute(s.file) ? path.relative(outDir, s.file) : s.file }))
+      // Evidence of a case redone with "case --restart" was deleted on purpose; drop it instead of warning.
+      .filter((s) => fs.existsSync(path.join(outDir, s.file)) || !s.file.replace(/\\/g, "/").startsWith(ownShots));
     for (const e of entries) {
       if (e.kind === "evidence" && e.shot && !screenshots.some((s) => s.file.replace(/\\/g, "/") === e.shot)) screenshots.push({ label: e.label ?? e.text, file: e.shot });
     }
@@ -120,9 +154,12 @@ async function main() {
       if (d.evidence && !screenshots.some((s) => s.label === d.evidence)) warnings.push(`${where}: discrepancy "${d.title}" names evidence "${d.evidence}", but no screenshot has that label`);
     }
 
-    const signals = r.signals?.length ? r.signals : [...new Set(entries.flatMap((e) => e.signals ?? []))];
+    const signals = entries.length ? [...new Set(entries.flatMap((e) => e.signals ?? []))] : (r.signals ?? []);
     const times = timeline.map((t) => Date.parse(t.at)).filter((n) => !Number.isNaN(n));
     return {
+      // Kept in results.json so a later report run still links this result to its own step log.
+      ...(known ? { case: caseN } : {}),
+      ...((r as { core?: boolean }).core ? { core: true } : {}),
       title: r.title ?? `Case ${i + 1}`,
       type: r.type ?? "positive",
       priority: r.priority ?? "medium",
@@ -151,6 +188,8 @@ async function main() {
     startedAt: raw.startedAt ?? allTimes[0] ?? now,
     finishedAt: raw.finishedAt ?? allTimes[allTimes.length - 1] ?? now,
     usage: raw.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    usageByModel: raw.usageByModel,
+    costUsd: raw.costUsd,
     results,
     inputs: raw.inputs,
     documents: raw.documents,
@@ -160,16 +199,23 @@ async function main() {
   };
 
   // Base report from the project's writer (report.html, report-share.html, report.pdf, CSV, JSON).
+  const exit = exitCriteria(report, PASS_BENCHMARK);
   const html = await writeReport(outDir, report, { shareable: false });
   const htmlName = shareName(report, "html");
   const pdfName = shareName(report, "pdf");
 
+  // Excel-safe CSV: a byte-order mark so ₹ and accented text show correctly, and a leading ' on cells that start
+  // with = + - @ so page text such as "-1 accepted" is never read as a formula.
+  const csvFile = path.join(outDir, "discrepancies.csv");
+  const csv = fs.readFileSync(csvFile, "utf8").replace(/^\uFEFF/, "");
+  fs.writeFileSync(csvFile, "\uFEFF" + csv.replace(/(^|,)"([=+\-@])/gm, `$1"'$2`));
+
   // Add the skill's sections to both copies.
   const local = fs.readFileSync(html, "utf8");
-  fs.writeFileSync(html, lazyLocal(enhance(local, report, logged, outDir, false, htmlName, pdfName)));
+  fs.writeFileSync(html, lazyLocal(enhance(local, report, logged, outDir, false, htmlName, pdfName, exit)));
   const shareFile = path.join(outDir, "report-share.html");
   const sharedBase = await shareHtml(outDir, report);
-  const shared = enhance(sharedBase, report, logged, outDir, true, htmlName, pdfName);
+  const shared = enhance(sharedBase, report, logged, outDir, true, htmlName, pdfName, exit);
   // Smaller screenshots, each stored once, set only as they scroll into view: opens fast in any browser.
   const light = await lightenHtml(shared);
   fs.writeFileSync(shareFile, light.lazy);
@@ -183,7 +229,37 @@ async function main() {
   const counts = Object.fromEntries(STATUSES.map((s) => [s, results.filter((r) => r.status === s).length]));
   const bugs = results.reduce((n, r) => n + r.discrepancies.length, 0);
   const steps = results.reduce((n, r) => n + (r.timeline ?? []).filter((t) => t.kind === "action").length, 0);
-  console.log(`${results.length} case(s): ${counts.pass} pass, ${counts.fail} fail, ${counts.blocked} blocked; ${bugs} discrepancy/ies; ${steps} logged step(s) with screenshots.`);
+  console.log(`${results.length} case(s): ${counts.pass} pass, ${counts.fail} fail, ${counts.blocked} blocked${counts["not-a-bug"] ? `, ${counts["not-a-bug"]} not a bug (reviewed)` : ""}; ${bugs} discrepancy/ies; ${steps} logged step(s) with screenshots.`);
+  console.log(`Overall: ${exit.passed ? "PASSED" : "FAILED"}. ${exit.message} QA assessment: ${bandOf(exit.score.rate).text} (${bandOf(exit.score.rate).label}).`);
+}
+
+interface Exit { passed: boolean; rateOk: boolean; message: string; coreFailed: { i: number; title: string }[]; score: { pass: number; of: number; rate: number; min: number } }
+
+/**
+ * Overall result. Pass rate = pass ÷ (pass + fail): blocked and not-a-bug cases are neither.
+ * PASSED needs the benchmark AND no failed case the QA engineer marked as core functionality in the review.
+ */
+function exitCriteria(report: RunReport, min: number): Exit {
+  const n = (s: string) => report.results.filter((r) => (r.status as string) === s).length;
+  const pass = n("pass"), fail = n("fail");
+  const rate = pass + fail ? (pass / (pass + fail)) * 100 : 0;
+  const pct = `${Number.isInteger(rate) ? rate : rate.toFixed(1)}%`;
+  const coreFailed = report.results
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => r.status === "fail" && (r as { core?: boolean }).core)
+    .map(({ r, i }) => ({ i, title: r.title }));
+  const rateOk = pass + fail > 0 && rate >= min;
+  const passed = rateOk && !coreFailed.length;
+  const ids = coreFailed.map((c) => c.title.split(":")[0]).join(", ");
+  const these = coreFailed.length === 1 ? "this core functionality test case" : "these core functionality test cases";
+  const message = !(pass + fail)
+    ? "No case was executed."
+    : passed
+      ? `The run meets the ${min}% benchmark (${pct}) and no core functionality test case failed.`
+      : rateOk
+        ? `Overall failed because ${these} failed: ${ids}. The run passed the basic benchmark (${pct} against ${min}%) but did not pass the core functionality.`
+        : `Overall failed: ${pct} is below the ${min}% benchmark.${coreFailed.length ? ` Core functionality also failed: ${ids}.` : ""}`;
+  return { passed, rateOk, message, coreFailed, score: { pass, of: pass + fail, rate, min } };
 }
 
 /** The project's own shareable HTML (screenshots embedded), produced by src/report.ts exportShareable. */
@@ -200,7 +276,7 @@ function imageSrc(outDir: string, file: string, share: boolean): string | undefi
   return data ? `data:${MIME[path.extname(file).toLowerCase()] ?? "image/jpeg"};base64,${data.toString("base64")}` : undefined;
 }
 
-function enhance(doc: string, report: RunReport, logged: LoggedEntry[][], outDir: string, share: boolean, htmlName: string, pdfName: string): string {
+function enhance(doc: string, report: RunReport, logged: LoggedEntry[][], outDir: string, share: boolean, htmlName: string, pdfName: string, exit: Exit): string {
   const css = `<style>
 .thumb{width:220px!important;height:138px!important}
 .dlbar{display:inline-flex;gap:8px;margin-right:10px}.head .dl,.dl{display:inline-block;font:inherit;font-weight:600;padding:5px 12px;border-radius:6px;border:1px solid #1f3864!important;background:#1f3864!important;color:#fff!important;text-decoration:none;cursor:pointer;opacity:1}.head .dl:hover{background:#2c4f8c!important}
@@ -208,6 +284,16 @@ function enhance(doc: string, report: RunReport, logged: LoggedEntry[][], outDir
 .dd.sev-critical{color:var(--crit)}.dd.sev-major{color:var(--major)}.dd.sev-minor{color:var(--minor)}.dd.sev-trivial{color:var(--trivial)}
 .dd>*{color:var(--fg)}.dd h3{margin-bottom:10px}.ddt th{width:190px;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.03em}.ddt td{white-space:pre-wrap}.ddt ol,.ddt ul{margin:0;padding-left:20px;white-space:normal}
 .ddshots{display:flex;flex-direction:column;gap:12px;margin-top:12px}.ddshot{margin:0;width:100%}.ddshot img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:#fff}
+.status-not-a-bug{color:#4b5f86}
+.exit{border:1px solid var(--line);border-left:6px solid var(--fail);border-radius:12px;padding:12px 16px;margin:16px 0}.exit.met{border-left-color:var(--pass)}
+.exit .big{margin:0 0 8px}
+.exit-top{display:flex;gap:28px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.exit-top>div:not(.score){flex:1 1 320px}
+.score{--c:var(--fail);width:190px;height:190px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(var(--c) calc(var(--p)*1%),var(--line) 0);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.score.pass{--c:var(--pass)}.score .in{width:152px;height:152px;border-radius:50%;background:var(--bg);border:3px solid var(--c);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1.1}
+.score .pct{font-size:34px;font-weight:800;color:var(--c)}.score .frac{font-size:17px;font-weight:700;margin-top:4px}.score .word{font-size:17px;font-weight:800;letter-spacing:.12em;color:var(--c);margin-top:6px;border-top:2px solid var(--c);padding-top:4px}
+.bench{margin:6px 0 4px;width:auto}.bands{width:auto;margin:8px 0 4px}.bands td,.bands th{padding:4px 14px 4px 0;text-align:left}.bands tr.here td{background:rgba(26,127,55,.12);font-weight:700}
+.corefail{border:1px solid var(--fail);background:rgba(198,40,40,.06);border-radius:8px;padding:8px 12px;margin:6px 0 10px}.corefail ul{margin:4px 0 6px;padding-left:20px}.bench th,.bench td{padding:4px 12px 4px 0;text-align:left}
+.score .mark{font-size:11px;color:var(--muted);margin-top:2px}.ok{color:var(--pass);font-weight:700}.nok{color:var(--fail);font-weight:700}.exit th{text-align:left}
 @media print{.thumb{width:150px!important;height:94px!important}.ddshot img{max-height:240mm;width:auto;max-width:100%;object-fit:contain}.dlbar{display:none}}
 </style>`;
 
@@ -264,6 +350,42 @@ function enhance(doc: string, report: RunReport, logged: LoggedEntry[][], outDir
     : `<span class="dlbar"><a class="dl" href="report-share.html" download="${esc(htmlName)}">&#11015; Download HTML report</a><a class="dl" href="report.pdf" download="${esc(pdfName)}">&#11015; Download PDF</a></span>`;
 
   let out = doc.replace("</head>", `${css}</head>`);
+  // Cases whose findings were all rejected in the QA review: their own count, not pass and not fail.
+  const reviewed = report.results.filter((r) => (r.status as string) === "not-a-bug").length;
+  out = out.replace(/status-not-a-bug">not-a-bug</g, 'status-not-a-bug">not a bug (reviewed)<');
+  if (reviewed) {
+    out = out.replace(/(\d+) blocked\./, `$1 blocked, ${reviewed} not a bug (reviewed by QA).`);
+    out = out.replace('<div class="card"><span class="muted">Discrepancies</span>', `<div class="card"><span class="muted">Not a bug (reviewed)</span><b class="status-not-a-bug">${reviewed}</b></div><div class="card"><span class="muted">Discrepancies</span>`);
+  }
+  // Overall result and the blocked cases with their reasons, right after the summary cards.
+  // Exam-sheet style score: pass percentage in a circle, passed/executed under it, PASSED or FAILED.
+  const sc = exit.score, passed = exit.passed, cf = exit.coreFailed;
+  const band = bandOf(sc.rate);
+  const pct = sc.of ? `${Number.isInteger(sc.rate) ? sc.rate : sc.rate.toFixed(1)}%` : "–";
+  const scoreHtml = `<div class="score${passed ? " pass" : ""}" style="--p:${sc.rate.toFixed(1)}" role="img" aria-label="Pass rate ${pct}, ${sc.pass} of ${sc.of}, ${passed ? "passed" : "failed"}"><div class="in"><span class="pct">${pct}</span><span class="frac">${sc.pass} / ${sc.of}</span><span class="word">${passed ? "PASSED" : "FAILED"}</span><span class="mark">benchmark ${sc.min}%</span>${cf.length ? `<span class="mark"><b class="nok">${cf.length} core failed</b></span>` : ""}</div></div>`;
+  const exitHtml = `<h2>Overall result</h2><section class="exit${passed ? " met" : ""}"><div class="exit-top">${scoreHtml}<div>
+<p class="big">Overall: <b class="${passed ? "ok" : "nok"}">${passed ? "PASSED" : "FAILED"}</b></p>
+<p>${esc(exit.message)}</p>
+<p class="big">QA assessment: <b class="${band.from >= 90 ? "ok" : "nok"}">${sc.of ? esc(band.text) : "–"}</b> <span class="muted">(${esc(band.label)})</span></p>
+<div class="table-wrap"><table class="bench"><thead><tr><th>Check</th><th>Target</th><th>This run</th><th>Result</th></tr></thead><tbody>
+<tr><td>Pass percentage</td><td>at least ${sc.min}%</td><td>${pct} (${sc.pass} of ${sc.of} executed cases passed)</td><td class="${exit.rateOk ? "ok" : "nok"}">${exit.rateOk ? "Passed" : "Failed"}</td></tr>
+<tr><td>Core functionality (decided in QA review)</td><td>no core case failed</td><td>${cf.length ? `${cf.length} core case(s) failed` : "none failed"}</td><td class="${cf.length ? "nok" : "ok"}">${cf.length ? "Failed" : "Passed"}</td></tr>
+</tbody></table></div>
+${cf.length ? `<div class="corefail"><b>Core functionality test case${cf.length === 1 ? "" : "s"} that failed (${cf.length})</b><ul>${cf.map((f) => `<li><a href="#t${f.i + 1}">${esc(f.title)}</a></li>`).join("")}</ul></div>` : ""}
+<div class="table-wrap"><table class="bands"><thead><tr><th>Pass percentage</th><th>QA assessment</th></tr></thead><tbody>${BANDS.map((b) => `<tr${sc.of && b === band ? ' class="here"' : ""}><td>${esc(b.label)}</td><td>${esc(b.text)}${sc.of && b === band ? ` <b>← this run (${pct})</b>` : ""}</td></tr>`).join("")}</tbody></table></div>
+<p class="muted small">QA assessment bands are the team's internal release criteria; there is no universally accepted industry-standard pass percentage for AI chatbots. "Good" is still subject to the critical (core functionality) checks.</p>
+<p class="muted small">Pass percentage = passed ÷ (passed + failed). Blocked cases and cases marked "not a bug" in the QA review count as neither. Which failed cases are core functionality is decided by the QA engineer in the review.</p></div></div></section>`;
+  const blocked = report.results.map((r, i) => ({ r, i })).filter(({ r }) => r.status === "blocked");
+  const blockedHtml = blocked.length
+    ? `<h2>Blocked test cases (${blocked.length})</h2><div class="table-wrap"><table><thead><tr><th>Test case</th><th>Priority</th><th>Why it could not be run</th></tr></thead><tbody>${blocked
+        .map(({ r, i }) => `<tr><td><a href="#t${i + 1}">${esc(r.title)}</a></td><td>${esc(r.priority)}</td><td>${esc(r.actual.replace(/^\s*blocked\s*[:.-]\s*/i, ""))}</td></tr>`)
+        .join("")}</tbody></table></div>`
+    : "";
+  out = out.replace(/<p class="big">Overall: [^<]*<\/p>/, `<p class="big">Overall: <b class="${passed ? "ok" : "nok"}">${passed ? "PASSED" : "FAILED"}</b></p><p>${esc(exit.message)}</p>`);
+  const summaryEnd = out.indexOf("<h2>Discrepancies</h2>");
+  const at = summaryEnd >= 0 ? summaryEnd : out.indexOf("<h2>Discrepancy details</h2>");
+  if (at >= 0) out = `${out.slice(0, at)}${exitHtml}${blockedHtml}${out.slice(at)}`;
+  else out = out.replace("<h2>Test cases</h2>", `${exitHtml}${blockedHtml}<h2>Test cases</h2>`);
   out = out.replace('<div class="noprint">', `<div class="noprint">${download}`);
   out = out.replace("<h2>Test cases</h2>", `${section}<h2>Test cases</h2>`);
   if (share) {

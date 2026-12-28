@@ -59,7 +59,11 @@ misspelled text, and controls that are hidden or unusable.
 
 ## Status
 
-- **pass**: every expected result was observed. Minor discrepancies may still be listed on a passing case.
+- **pass**: every expected result was observed **by you, in this run** (an action you never saw the result
+  of proves nothing). Only `minor` or `trivial` discrepancies, or `ux` notes, may be listed on a passing
+  case. A `critical` or `major` bug against the case's own expected result makes it `fail`.
+- **Assumption mismatch**: when the expected result starts with `ASSUMPTION:` and the app does something
+  else, the status is `fail`, with a discrepancy of kind `assumption`, so a human decides which is right.
 - **fail**: an expected result was not met.
 - **blocked**: the case could not be executed because of missing data, an element not found after
   reasonable attempts, an environment error, or a guarded action. Say which.

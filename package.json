@@ -14,10 +14,15 @@
     "all": "tsx src/cli.ts all",
     "test": "playwright test",
     "test:ui": "playwright test --ui",
+    "cost": "tsx src/cli.ts cost",
+    "team": "tsx src/cli.ts team",
+    "memory:up": "docker compose -f deploy/hindsight/compose.yaml up -d",
+    "memory:down": "docker compose -f deploy/hindsight/compose.yaml down",
+    "test:unit": "tsx --test tests/unit/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "latest",
+    "@anthropic-ai/sdk": "^0.132.1",
     "dotenv": "^16.4.5",
     "exceljs": "^4.4.0",
     "mammoth": "1.9.0",

@@ -9,5 +9,5 @@ export async function generateJson<T extends z.ZodType>(opts: {
   system: string;
   prompt: string;
 }): Promise<z.infer<T>> {
-  return generateStructured({ schema: opts.schema, system: opts.system, content: opts.prompt, maxTokens: 16000 });
+  return generateStructured({ role: "designer", schema: opts.schema, system: opts.system, content: opts.prompt, maxTokens: 16000 });
 }

@@ -24,6 +24,7 @@ const HEADERS: [Field, RegExp][] = [
 ];
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9#]+/g, " ").trim();
+const SERIAL = /^(#|sr ?no|s ?no|sl ?no|serial ?no)$/;
 
 /** The test cases in this file, or null when it is not a test-case list. Throws for .xls/.ods with a fix. */
 export async function readCaseList(u: Upload): Promise<ManualCase[] | null> {
@@ -31,15 +32,15 @@ export async function readCaseList(u: Upload): Promise<ManualCase[] | null> {
   if (!isSpreadsheet(u.name, u.type)) return null;
   const sheets = await readSpreadsheet(u.name, Buffer.from(u.data, "base64"), u.type);
 
-  const cases: ManualCase[] = [];
   const multi = sheets.filter((s) => !s.hidden).length > 1;
-  for (const s of sheets) {
-    if (s.hidden) continue;
-    // In QA Agent's Excel export each sheet is one section, while its Module column holds the module name.
-    // In other workbooks a sheet name is still the best section when no section column exists.
-    const found = casesFromTable(s.rows);
-    cases.push(...found.map((c) => (c.section === "Imported" && multi ? { ...c, section: s.name } : c)));
-  }
+  const perSheet = sheets.filter((s) => !s.hidden).map((s) => ({ name: s.name, found: casesFromTable(s.rows) }));
+  // In QA Agent's Excel export each sheet is one section, while its Module column holds the module name: one
+  // "section" value across several sheets means the sheet names are the real sections. In other workbooks a
+  // sheet name is still the best section when no section column exists.
+  const oneSection = new Set(perSheet.flatMap((p) => p.found.map((c) => c.section))).size === 1;
+  const cases: ManualCase[] = perSheet.flatMap((p) =>
+    p.found.map((c) => (multi && p.found.length && (c.section === "Imported" || oneSection) ? { ...c, section: p.name } : c)),
+  );
   // Ids must be unique across sheets: prefix repeats with the section.
   const seen = new Map<string, number>();
   for (const c of cases) {
@@ -55,11 +56,19 @@ function casesFromTable(rows: string[][]): ManualCase[] {
   // steps or expected results plus an ID or title column.
   for (let h = 0; h < Math.min(rows.length, 15); h++) {
     const col = new Map<Field, number>();
+    let serialId = false;
     rows[h].forEach((name, i) => {
-      const n = norm(name);
-      if (!n) return;
-      const hit = HEADERS.find(([f, re]) => re.test(n) && !col.has(f));
-      if (hit) col.set(hit[0], i);
+      // "Scenario / Test Objective", "Test Steps / User Input": try the whole name, then each part.
+      const names = [name, ...(name.includes("/") ? name.split("/") : [])].map(norm).filter(Boolean);
+      for (const n of names) {
+        const isSerial = SERIAL.test(n);
+        // A serial-number column ("S.No") only holds the id slot until a real test-case id column appears.
+        const hit = HEADERS.find(([f, re]) => re.test(n) && (!col.has(f) || (f === "id" && serialId && !isSerial)));
+        if (!hit) continue;
+        col.set(hit[0], i);
+        if (hit[0] === "id") serialId = isSerial;
+        break;
+      }
     });
     if (!(col.has("steps") || col.has("expected")) || !(col.has("id") || col.has("title"))) continue;
 
@@ -74,7 +83,8 @@ function casesFromTable(rows: string[][]): ManualCase[] {
       if (!body) continue;
       // A row with no id and no title that only adds steps/expected text continues the case above it
       // (sheets that put one step per row).
-      if (!id && !get(row, "title") && last) {
+      // The same id repeated on every step row (one step per row) also continues the case above.
+      if (last && ((!id && !get(row, "title")) || (id && id === last.id))) {
         last.steps.push(...splitSteps(get(row, "steps")));
         if (get(row, "expected")) last.expected = [last.expected, get(row, "expected")].filter(Boolean).join("\n");
         continue;
@@ -86,7 +96,7 @@ function casesFromTable(rows: string[][]): ManualCase[] {
         id: id || `TC_${String(out.length + 1).padStart(3, "0")}`,
         section: section || "Imported",
         title: get(row, "title") || firstLine(get(row, "steps")) || id,
-        type: (CASE_TYPES.find((t) => type.includes(t)) ?? "positive") as ManualCase["type"],
+        type: (CASE_TYPES.find((t) => new RegExp(`\\b${t}\\b`).test(type)) ?? "positive") as ManualCase["type"],
         priority: /high|critical|blocker|urgent|p0|p1/.test(priority) ? "high" : /low|minor|trivial|p3|p4/.test(priority) ? "low" : "medium",
         preconditions: get(row, "preconditions"),
         steps: splitSteps(get(row, "steps")),
@@ -108,5 +118,6 @@ export function splitSteps(text: string): string[] {
   let lines = text.split(/\r?\n/);
   // Numbered steps written on one line: split before each "2." / "3)" that follows a space.
   if (lines.length === 1 && /(^|\s)1[.)]\s/.test(text) && /\s2[.)]\s/.test(text)) lines = text.split(/\s(?=\d+[.)]\s)/);
-  return lines.map((s) => s.replace(/^\s*(?:(step\s*)?\d+[.)\-:]|[•\-*–·])\s*/i, "").trim()).filter(Boolean);
+  // Only a step number or bullet followed by a space is removed, so values such as "-1" or "1.5 kg" survive.
+  return lines.map((s) => s.replace(/^\s*(?:(step\s*)?\d+[.)\-:](?=\s|[a-z])|step\s*\d+\b|[•\-*–·](?=\s))\s*/i, "").trim()).filter(Boolean);
 }

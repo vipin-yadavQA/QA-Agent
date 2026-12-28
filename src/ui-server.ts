@@ -3,15 +3,17 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { aiSettings, assertAiReady, listModels, testConnection, type AiSettings } from "./ai.js";
+import { aiSettings, assertAiReady, listModels, roleSettings, testConnection, testTeam, type AiSettings } from "./ai.js";
 import { config, describePanel, PANELS, parsePanel, readPanelSettings, writePanelSettings, writeSharedEnv } from "./config.js";
+import { isAuto, resetAvailability, ROLES, ROLE_INFO } from "./models.js";
 import { executeSuite, executeTask, showBrowser, type RunEvent, type TaskInput } from "./execute.js";
 import { exportShareable, shareName } from "./report.js";
+import { costSummary, listBugs, listRuns, reviewOf, runDir, saveReview, servable, setHidden } from "./runs.js";
 import { suiteXlsx, suiteXlsxName } from "./suite-excel.js";
 import { readCaseList } from "./case-import.js";
 import { isLegacySpreadsheet, isSpreadsheet } from "./spreadsheet.js";
 import { mailReady, mailSettings, parseEmails, sendReportEmail, sendTestMail, type MailSettings } from "./mailer.js";
-import { generateSuite, listSuites, loadSuite, suiteCsv, toBlocks, type Suite, type Upload } from "./suites.js";
+import { generateSuite, listSuites, loadSuite, loadSuiteUploads, suiteCsv, toBlocks, type Suite, type Upload } from "./suites.js";
 import { deleteTask, fieldsToTestData, listTasks, loadTask, loadTaskDocuments, rememberRun, taskFilesDir } from "./tasks.js";
 
 /**
@@ -125,6 +127,8 @@ type JobEvent = RunEvent | { type: "suite"; id: string };
 interface Job {
   id: string;
   kind: "run" | "generate";
+  title: string;
+  work: (job: Job) => Promise<unknown>;
   events: (JobEvent & { at: string })[];
   listeners: Set<http.ServerResponse>;
   controller: AbortController;
@@ -134,6 +138,9 @@ interface Job {
 }
 const jobs = new Map<string, Job>();
 let active: Job | undefined;
+/** Jobs waiting for the active one. Kept in memory: a restart empties it. */
+const queue: Job[] = [];
+const MAX_QUEUE = 20;
 
 function send(res: http.ServerResponse, status: number, body: unknown, type = "application/json", extra: Record<string, string> = {}) {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store", ...extra });
@@ -166,37 +173,64 @@ function finish(job: Job) {
   }
   job.listeners.clear();
   if (active === job) active = undefined;
+  startNext();
 }
 
-/** Start a background job; only one job (run or generation) at a time, since runs drive a visible browser. */
-function startJob(kind: Job["kind"], id: string, work: (job: Job) => Promise<unknown>, emailTo: string[] = []): Job {
-  if (active) throw Object.assign(new Error("Something is already running. Stop it or wait for it to finish."), { status: 409 });
+/** Add a background job. Runs drive one visible browser, so jobs go one at a time; the others wait in line. */
+function startJob(kind: Job["kind"], id: string, title: string, work: (job: Job) => Promise<unknown>, emailTo: string[] = []): Job {
+  if (queue.length >= MAX_QUEUE) throw Object.assign(new Error(`${MAX_QUEUE} tests are already waiting. Let some finish first.`), { status: 409 });
   assertAiReady();
-  const job: Job = { id, kind, events: [], listeners: new Set(), controller: new AbortController(), done: false, emailTo };
+  const job: Job = { id, kind, title, work, events: [], listeners: new Set(), controller: new AbortController(), done: false, emailTo };
   jobs.set(id, job);
-  active = job;
   // Email problems never stop a test from running; say up front if the report cannot be sent.
   if (emailTo.length) {
     publish(job, {
       type: "status",
-      text: mailReady() ? `The report will be emailed to ${emailTo.join(", ")} when the test finishes.` : "Email is not set up (Email button, top right), so the report will not be emailed.",
+      text: mailReady() ? `The report will be emailed to ${emailTo.join(", ")} when the test finishes.` : "Email is not set up (Settings > Email), so the report will not be emailed.",
     });
   }
-  work(job)
+  if (active) publish(job, { type: "status", text: `Waiting in line: ${queue.length + 1} before it.` });
+  queue.push(job);
+  startNext();
+  return job;
+}
+
+function startNext() {
+  if (active) return;
+  const job = queue.shift();
+  if (!job) return;
+  active = job;
+  // Started in a promise, so work that throws right away is reported like any other failure.
+  Promise.resolve()
+    .then(() => job.work(job))
     .catch((e: Error) => {
       const msg = job.controller.signal.aborted ? "Stopped." : `Failed: ${e.message.split("\n")[0]}`;
       publish(job, { type: "status", text: msg });
     })
     .then(() => emailReport(job))
     .finally(() => finish(job));
-  return job;
 }
+
+/** Stop a running job before its next step, or take a waiting one out of the line. */
+function stopJob(job: Job) {
+  if (job.done) return;
+  job.controller.abort();
+  const at = queue.indexOf(job);
+  if (at >= 0) {
+    queue.splice(at, 1);
+    publish(job, { type: "status", text: "Removed from the line before it started." });
+    finish(job);
+  } else publish(job, { type: "status", text: "Stop requested. It will stop before the next step." });
+}
+
+/** What the page needs to follow a job it has just added. */
+const jobRef = (job: Job) => ({ id: job.id, waiting: queue.includes(job) });
 
 /** After a run, email its report (partial reports of stopped runs included) to the addresses given for it. */
 async function emailReport(job: Job) {
   if (!job.emailTo?.length) return;
   if (!mailReady()) {
-    publish(job, { type: "status", text: "The report was not emailed: email is not set up (Email button, top right)." });
+    publish(job, { type: "status", text: "The report was not emailed: email is not set up (Settings > Email)." });
     return;
   }
   const result = [...job.events].reverse().find((e) => e.type === "result") as { report?: string } | undefined;
@@ -239,11 +273,19 @@ function mailFromBody(b: Record<string, unknown>): MailSettings {
   };
 }
 
-const stamp = () => new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+let lastStamp = "";
+let sameStamp = 1;
+/** Date and time for a job id; jobs added within one second get a number too. */
+const stamp = () => {
+  const s = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  sameStamp = s === lastStamp ? sameStamp + 1 : 1;
+  lastStamp = s;
+  return sameStamp > 1 ? `${s}-${sameStamp}` : s;
+};
 
 /** AI settings as shown in Settings; the key itself is never sent back. */
 function publicAi(s: AiSettings) {
-  return { provider: s.provider, baseUrl: s.baseUrl, model: s.model, vision: s.vision, maxOutputTokens: s.maxOutputTokens, hasKey: Boolean(s.apiKey) };
+  return { provider: s.provider, baseUrl: s.baseUrl, model: s.provider === "anthropic" && isAuto() ? "" : s.model, maxCostUsd: Number(process.env.QA_MAX_COST_USD) || 0, vision: s.vision, maxOutputTokens: s.maxOutputTokens, hasKey: Boolean(s.apiKey), team: ROLES.map((role) => ({ role, model: roleSettings(role).model, job: ROLE_INFO[role].job })) };
 }
 
 /**
@@ -264,7 +306,8 @@ function aiFromBody(b: Record<string, unknown>, needModel = true): AiSettings {
   const sameEndpoint = provider === saved.provider && (provider === "anthropic" || baseUrl === saved.baseUrl);
   const typed = String(b.apiKey ?? "").trim();
   const apiKey = typed || (sameEndpoint ? saved.apiKey : provider === "anthropic" ? process.env.ANTHROPIC_API_KEY || "" : "");
-  const model = String(b.model ?? "").trim();
+  // Claude without a model: QA Agent picks one for each job.
+  const model = String(b.model ?? "").trim() || (provider === "anthropic" ? "auto" : "");
   if (needModel && !model) throw new Error("Choose a model (use Load models, or type its name).");
   const max = Number(b.maxOutputTokens);
   return {
@@ -311,11 +354,12 @@ function parseUploads(value: unknown): Upload[] {
 /** Run a written workflow; when it passes, remember it (or refresh the saved task it came from). */
 function startTaskJob(input: TaskInput, savedTaskId?: string, emailTo: string[] = []): Job {
   const id = `${input.panel}-task-${stamp()}`;
+  const title = `${input.module?.trim() || input.instructions.split("\n")[0].slice(0, 80)} (${input.panel})`;
   const caseFile = input.documents?.find((d) => isSpreadsheet(d.name, d.type) || isLegacySpreadsheet(d.name, d.type));
   if (caseFile) {
     // A test-case list is run case by case (own browser session and turn budget each) with one combined
     // report; as one task, every case shares a single budget and only the first ~20 get done.
-    return startJob("run", id, async (job) => {
+    return startJob("run", id, title, async (job) => {
       const hooks = { onEvent: (e: RunEvent) => publish(job, e), signal: job.controller.signal };
       const cases = await readCaseList(caseFile).catch((e: Error) => {
         publish(job, { type: "status", text: `Could not read test cases from ${caseFile.name}: ${e.message}` });
@@ -354,7 +398,7 @@ function startTaskJob(input: TaskInput, savedTaskId?: string, emailTo: string[] 
     }, emailTo);
   }
   console.log(`\n> run ${id}\n  ${input.module ? `${input.module}: ` : ""}${input.instructions.split("\n")[0]}${savedTaskId ? `  (saved task ${savedTaskId})` : ""}`);
-  return startJob("run", id, async (job) => {
+  return startJob("run", id, title, async (job) => {
     const { report, result } = await executeTask(input, { onEvent: (e) => publish(job, e), signal: job.controller.signal }, id);
     if (job.controller.signal.aborted) return;
     const { task, created } = await rememberRun(input, result, path.relative(config.paths.reports, report), savedTaskId);
@@ -397,7 +441,7 @@ function startGenerate(body: Record<string, unknown>): Job {
   if (exploreLive) requireReadyPanel(panel);
   const id = `generate-${panel}-${stamp()}`;
   console.log(`\n> generate ${id}: ${module} (${uploads.length} file(s))`);
-  return startJob("generate", id, async (job) => {
+  return startJob("generate", id, `Write test cases: ${module} (${panel})`, async (job) => {
     const log = (text: string) => publish(job, { type: "status", text });
     log(`Reading ${uploads.length} file(s) for "${module}"…`);
     const suite = await generateSuite(
@@ -417,75 +461,31 @@ async function startSuiteRun(suiteId: string, body: Record<string, unknown>): Pr
   const id = `${suite.panel}-suite-${stamp()}`;
   console.log(`\n> run ${id}: ${suite.module}, ${caseIds.length} case(s)`);
   const emailTo = parseEmails(body.emailTo);
-  return startJob("run", id, (job) => executeSuite(suite, caseIds, { onEvent: (e) => publish(job, e), signal: job.controller.signal }, id), emailTo);
-}
-
-/** Summaries of past runs, newest first, read from each report's results.json. */
-async function history() {
-  const dirs = await fs.readdir(config.paths.reports).catch(() => [] as string[]);
-  const out = [];
-  for (const dir of dirs.sort().reverse().slice(0, 40)) {
-    try {
-      const r = JSON.parse(await fs.readFile(path.join(config.paths.reports, dir, "results.json"), "utf8"));
-      const res = r.results?.[0];
-      out.push({
-        id: dir,
-        title: r.feature,
-        panel: r.panel ?? "",
-        startedAt: r.startedAt,
-        status: r.results?.length === 1 ? res?.status : `${r.results?.length} tests`,
-        discrepancies: (r.results ?? []).reduce((n: number, t: { discrepancies?: unknown[] }) => n + (t.discrepancies?.length ?? 0), 0),
-        report: `${dir}/report.html`,
-        log: (await fs.access(path.join(config.paths.reports, dir, "activity.log")).then(() => true, () => false)) ? `${dir}/activity.log` : null,
-        documents: (r.documents ?? []).length,
+  const allowedActions = (Array.isArray(body.allowedActions) ? body.allowedActions.map(String) : String(body.allowedActions ?? "").split(","))
+    .map((a) => a.trim())
+    .filter(Boolean);
+  return startJob(
+    "run",
+    id,
+    `${suite.module}: ${caseIds.length} case(s) (${suite.panel})`,
+    async (job) => {
+      // The documents and design screenshots the suite was written from: "ui" cases are judged against them.
+      const uploads = await loadSuiteUploads(suite);
+      const { blocks, skipped } = uploads.length ? await toBlocks(uploads) : { blocks: [], skipped: [] };
+      for (const s of skipped) publish(job, { type: "status", text: `Reference file not used: ${s}` });
+      if (blocks.length) publish(job, { type: "status", text: `Every case reads the suite's ${uploads.length - skipped.length} reference file(s) first.` });
+      return executeSuite(suite, caseIds, { onEvent: (e) => publish(job, e), signal: job.controller.signal }, id, {
+        docs: blocks.length ? blocks : undefined,
+        allowedActions: allowedActions.length ? allowedActions : undefined,
       });
-    } catch {
-      // Report still being written, or not a report folder.
-    }
-  }
-  return out;
-}
-
-const SEVERITY = ["critical", "major", "minor", "trivial"];
-
-/** Every discrepancy from every report, most severe and newest first. */
-async function bugs() {
-  const dirs = await fs.readdir(config.paths.reports).catch(() => [] as string[]);
-  const out = [];
-  for (const dir of dirs) {
-    try {
-      const r = JSON.parse(await fs.readFile(path.join(config.paths.reports, dir, "results.json"), "utf8"));
-      for (const [i, t] of (r.results ?? []).entries()) {
-        for (const [j, d] of (t.discrepancies ?? []).entries()) {
-          const shot = (t.screenshots ?? []).find((s: { label: string }) => d.evidence && s.label === d.evidence);
-          out.push({
-            id: `${dir}#${i}-${j}`,
-            severity: d.severity,
-            kind: d.kind,
-            title: d.title,
-            step: d.step,
-            expected: d.expected,
-            actual: d.actual,
-            module: r.module || r.feature,
-            test: t.title,
-            panel: r.panel ?? "",
-            foundAt: r.startedAt,
-            evidence: shot ? `${dir}/${shot.file}` : null,
-            report: `${dir}/report.html`,
-          });
-        }
-      }
-    } catch {
-      // Report still being written, or not a report folder.
-    }
-  }
-  return out.sort(
-    (a, b) => SEVERITY.indexOf(a.severity) - SEVERITY.indexOf(b.severity) || String(b.foundAt).localeCompare(String(a.foundAt)),
+    },
+    emailTo,
   );
 }
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
   ".json": "application/json",
   ".csv": "text/csv; charset=utf-8",
   ".jpg": "image/jpeg",
@@ -582,10 +582,15 @@ const server = http.createServer(async (req, res) => {
         active: active?.id ?? null,
         activeKind: active?.kind ?? null,
         model: ai.model,
-        ai: { provider: ai.provider, model: ai.model, ready: aiReady, vision: ai.vision },
+        ai: { provider: ai.provider, model: ai.provider === "anthropic" && isAuto() ? "Automatic" : ai.model, ready: aiReady, vision: ai.vision },
         browserVisible: showBrowser(),
         server: !LOCAL_ADMIN,
       });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/queue") {
+      const view = (j: Job) => ({ id: j.id, kind: j.kind, title: j.title });
+      return send(res, 200, { active: active ? view(active) : null, waiting: queue.map(view) });
     }
 
     // ---- Settings (per-panel URL and login): owner only ----
@@ -598,8 +603,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/settings/ai") return send(res, 200, publicAi(aiSettings()));
     if (req.method === "POST" && url.pathname === "/api/settings/ai") {
       if (active) return send(res, 409, { error: "Wait for the current run to finish before changing the AI provider." });
-      const next = aiFromBody(await readJson(req));
+      const body = await readJson(req);
+      const next = aiFromBody(body);
+      const cap = Number(body.maxCostUsd ?? process.env.QA_MAX_COST_USD ?? 0);
+      if (!Number.isFinite(cap) || cap < 0) throw new Error("The spending limit must be a number in US dollars, or 0 for no limit.");
       writeSharedEnv({
+        QA_MAX_COST_USD: cap ? String(cap) : "",
         AI_PROVIDER: next.provider,
         AI_BASE_URL: next.provider === "openai" ? next.baseUrl : "",
         AI_API_KEY: next.apiKey === aiSettings().apiKey && next.provider === "anthropic" && !process.env.AI_API_KEY ? "" : next.apiKey,
@@ -607,6 +616,7 @@ const server = http.createServer(async (req, res) => {
         AI_VISION: next.vision ? "" : "false",
         AI_MAX_OUTPUT_TOKENS: String(next.maxOutputTokens),
       });
+      resetAvailability();
       console.log(`  AI provider saved: ${next.provider} ${next.model}${next.baseUrl ? ` (${next.baseUrl})` : ""}`);
       return send(res, 200, publicAi(aiSettings()));
     }
@@ -614,7 +624,8 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { models: await listModels(aiFromBody(await readJson(req), false)) });
     }
     if (req.method === "POST" && url.pathname === "/api/settings/ai/test") {
-      return send(res, 200, await testConnection(aiFromBody(await readJson(req))));
+      const s = aiFromBody(await readJson(req));
+      return send(res, 200, await (s.model === "auto" ? testTeam(s) : testConnection(s)));
     }
     // ---- Email (SMTP) settings (owner only, covered by the check above) ----
     if (req.method === "GET" && url.pathname === "/api/settings/email") return send(res, 200, publicMail(mailSettings()));
@@ -651,21 +662,41 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, saved);
     }
 
-    if (req.method === "GET" && url.pathname === "/api/history") return send(res, 200, await history());
+    // ---- Finished runs of this app and of Claude Code, their findings and their review ----
+    if (req.method === "GET" && url.pathname === "/api/runs") return send(res, 200, await listRuns());
+    if (req.method === "GET" && url.pathname === "/api/cost") {
+      if (role !== "admin") return send(res, 403, { error: "Only the QA Agent owner can see costs." });
+      return send(res, 200, costSummary(url.searchParams.get("month") ?? undefined));
+    }
+    if (parts[0] === "api" && parts[1] === "review" && parts[2] && parts[3]) {
+      // Owner only, reading too: it shows the findings that were rejected.
+      if (role !== "admin") return send(res, 403, { error: "Only the QA Agent owner can review findings. Sign in with the admin password." });
+      if (req.method === "GET") return send(res, 200, await reviewOf(parts[2], parts[3]));
+      if (req.method === "POST") {
+        if (jobs.get(parts[3])?.done === false) return send(res, 409, { error: "This run has not finished yet." });
+        return send(res, 200, await saveReview(parts[2], parts[3], await readJson(req, 5 * 1024 * 1024)));
+      }
+    }
+    if (req.method === "POST" && url.pathname === "/api/runs/hide") {
+      if (role !== "admin") return send(res, 403, { error: "Only the QA Agent owner can hide runs." });
+      const b = await readJson(req);
+      await setHidden(String(b.source), String(b.id), b.hidden !== false);
+      return send(res, 200, { ok: true });
+    }
     // Recipients pre-filled in the run form (everyone may see these; SMTP details stay owner-only).
     if (req.method === "GET" && url.pathname === "/api/email") {
       const m = mailSettings();
       return send(res, 200, { ready: mailReady(m), defaultTo: m.defaultTo.join(", ") });
     }
-    if (req.method === "GET" && url.pathname === "/api/bugs") return send(res, 200, await bugs());
+    if (req.method === "GET" && url.pathname === "/api/bugs") return send(res, 200, await listBugs());
 
     // ---- Written workflow run ----
-    if (req.method === "POST" && url.pathname === "/api/run") return send(res, 200, { id: startRun(await readJson(req, 45 * 1024 * 1024)).id });
+    if (req.method === "POST" && url.pathname === "/api/run") return send(res, 200, jobRef(startRun(await readJson(req, 45 * 1024 * 1024))));
 
     // ---- Saved tasks (remembered after a pass; rerun with new data) ----
     if (req.method === "GET" && url.pathname === "/api/tasks") return send(res, 200, await listTasks());
     if (parts[0] === "api" && parts[1] === "tasks" && parts[2]) {
-      if (req.method === "POST" && parts[3] === "run") return send(res, 200, { id: (await startSavedTask(parts[2], await readJson(req))).id });
+      if (req.method === "POST" && parts[3] === "run") return send(res, 200, jobRef(await startSavedTask(parts[2], await readJson(req))));
       if (req.method === "GET" && parts[3] === "files" && parts[4]) return serveFile(taskFilesDir(parts[2]), parts.slice(4).join("/"), res);
       if (req.method === "DELETE" && parts.length === 3) {
         if (role !== "admin") return send(res, 403, { error: "Only the QA Agent owner can delete saved tasks." });
@@ -676,7 +707,7 @@ const server = http.createServer(async (req, res) => {
 
     // ---- Generated suites ----
     if (req.method === "POST" && url.pathname === "/api/suites/generate") {
-      return send(res, 200, { id: startGenerate(await readJson(req, 45 * 1024 * 1024)).id });
+      return send(res, 200, jobRef(startGenerate(await readJson(req, 45 * 1024 * 1024))));
     }
     if (req.method === "GET" && url.pathname === "/api/suites") return send(res, 200, await listSuites());
     if (parts[0] === "api" && parts[1] === "suites" && parts[2]) {
@@ -699,7 +730,7 @@ const server = http.createServer(async (req, res) => {
         return serveFile(path.join(SUITES, path.basename(suiteId)), parts.slice(4).join("/"), res);
       }
       if (req.method === "POST" && parts[3] === "run") {
-        return send(res, 200, { id: (await startSuiteRun(suiteId, await readJson(req))).id });
+        return send(res, 200, jobRef(await startSuiteRun(suiteId, await readJson(req))));
       }
     }
 
@@ -723,7 +754,7 @@ const server = http.createServer(async (req, res) => {
         if (job.kind !== "run") return send(res, 400, { error: "Only test runs have a report to email." });
         const to = parseEmails((await readJson(req)).to);
         if (!to.length) return send(res, 400, { error: "Enter at least one email address." });
-        if (!mailReady()) return send(res, 400, { error: "Email is not set up yet: click the Email button at the top right." });
+        if (!mailReady()) return send(res, 400, { error: "Email is not set up yet: open Settings > Email." });
         if (!job.done) {
           job.emailTo = to;
           publish(job, { type: "status", text: `The report will be emailed to ${to.join(", ")} when the test finishes.` });
@@ -734,16 +765,14 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { message: await sendReportEmail(path.join(config.paths.reports, path.dirname(result.report)), to) });
       }
       if (req.method === "POST" && parts[3] === "stop") {
-        job.controller.abort();
-        publish(job, { type: "status", text: "Stop requested. It will stop before the next step." });
+        stopJob(job);
         return send(res, 200, { ok: true });
       }
     }
 
     // ---- Shareable report download (PDF or single-file HTML), made on demand for older runs ----
     if (req.method === "GET" && parts[0] === "api" && parts[1] === "reports" && parts[2] && parts[3] === "download") {
-      if (!/^[\w.-]+$/.test(parts[2])) return send(res, 400, { error: "Bad report id" });
-      const outDir = path.join(config.paths.reports, parts[2]);
+      const outDir = runDir(url.searchParams.get("source") ?? "app", parts[2]);
       const kind = url.searchParams.get("as") === "html" ? "html" : "pdf";
       const file = path.join(outDir, kind === "pdf" ? "report.pdf" : "report-share.html");
       const report = JSON.parse(await fs.readFile(path.join(outDir, "results.json"), "utf8").catch(() => {
@@ -758,14 +787,21 @@ const server = http.createServer(async (req, res) => {
 
     // ---- Email any finished report ----
     if (req.method === "POST" && parts[0] === "api" && parts[1] === "reports" && parts[2] && parts[3] === "email") {
-      if (!/^[\w.-]+$/.test(parts[2])) return send(res, 400, { error: "Bad report id" });
-      const outDir = path.join(config.paths.reports, parts[2]);
+      const outDir = runDir(url.searchParams.get("source") ?? "app", parts[2]);
       if (!(await fs.access(path.join(outDir, "results.json")).then(() => true, () => false))) return send(res, 404, { error: "This run has no report yet." });
       const to = parseEmails((await readJson(req)).to);
       if (!to.length) return send(res, 400, { error: "Enter at least one email address." });
       return send(res, 200, { message: await sendReportEmail(outDir, to) });
     }
 
+    if (req.method === "GET" && parts[0] === "claude-runs" && parts[1]) {
+      const rel = parts.slice(2).join("/");
+      if (!servable(rel)) return send(res, 404, { error: "Not found" });
+      return serveFile(runDir("claude", parts[1]), rel, res);
+    }
+    if (req.method === "GET" && url.pathname === "/runs.js") return serveFile(path.join(config.paths.root, "ui"), "runs.js", res);
+    // What the reviewer rejected stays on this computer.
+    if (parts[0] === "reports" && /^(results-all\.json|review-.*|hidden\.flag)$/i.test(parts[2] ?? "")) return send(res, 404, { error: "Not found" });
     if (req.method === "GET" && parts[0] === "reports") return serveFile(config.paths.reports, parts.slice(1).join("/"), res);
 
     send(res, 404, { error: "Not found" });

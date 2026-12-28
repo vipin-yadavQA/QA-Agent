@@ -4,6 +4,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import { config, PANELS } from "./config.js";
 import type { Exploration } from "./explore.js";
+import { generateStructuredBatch } from "./ai.js";
 import { generateJson } from "./llm.js";
 
 // ---------- Feature files ----------
@@ -83,6 +84,25 @@ Do not click anything named like delete, remove, pay, purchase, send, cancel, or
 unless it is listed in allowedActions. Codegen drops any test that does.`;
 
 export async function generatePlan(feature: Feature, exploration: Exploration): Promise<TestPlan> {
+  const generated = await generateJson({ schema: GeneratedPlanSchema, system: SYSTEM, prompt: await planPrompt(feature, exploration) });
+  return savePlan(feature, generated);
+}
+
+/** Plans for several features at half price, through the Batches API. Failed ones are reported at the end. */
+export async function generatePlansBatch(jobs: { feature: Feature; exploration: Exploration }[]): Promise<void> {
+  const items = await Promise.all(jobs.map(async (j) => ({ id: j.feature.name, content: await planPrompt(j.feature, j.exploration) })));
+  if (new Set(items.map((i) => i.id)).size !== items.length) throw new Error("Two feature files have the same name; rename one.");
+  const answers = await generateStructuredBatch({ role: "designer", schema: GeneratedPlanSchema, system: SYSTEM, maxTokens: 32000, items, onStatus: (t) => console.log(`  ${t}`) });
+  const failed: string[] = [];
+  for (const { feature } of jobs) {
+    const a = answers.get(feature.name);
+    if (a?.ok) await savePlan(feature, a.data);
+    else failed.push(`${feature.name} (${a?.error ?? "no answer"})`);
+  }
+  if (failed.length) throw new Error(`No plan for: ${failed.join(", ")}`);
+}
+
+async function planPrompt(feature: Feature, exploration: Exploration): Promise<string> {
   const pages = exploration.pages
     .map((p) => `### ${p.title || "(untitled)"}\nURL: ${p.url}\n\`\`\`yaml\n${p.aria}\n\`\`\``)
     .join("\n\n");
@@ -94,7 +114,7 @@ export async function generatePlan(feature: Feature, exploration: Exploration): 
   const keepTitles = previous?.tests.length
     ? `Existing test titles (reuse the exact title when you write an equivalent test):\n${previous.tests.map((t) => `- ${t.title}`).join("\n")}\n`
     : "";
-  const prompt = `Feature: ${feature.name}
+  return `Feature: ${feature.name}
 Description: ${feature.description}
 ${focus}${testData}${allowed}${keepTitles}Base URL: ${exploration.baseUrl}
 
@@ -104,7 +124,10 @@ ${pages}
 
 Write a focused test plan (typically 5-15 tests) covering the focus areas.`;
 
-  const generated = await generateJson({ schema: GeneratedPlanSchema, system: SYSTEM, prompt });
+}
+
+async function savePlan(feature: Feature, generated: z.infer<typeof GeneratedPlanSchema>): Promise<TestPlan> {
+  const previous = await loadPlan(feature.name).catch(() => undefined);
   const plan: TestPlan = {
     feature: feature.name,
     tests: generated.tests.map((t) => ({ ...t, approved: false })),

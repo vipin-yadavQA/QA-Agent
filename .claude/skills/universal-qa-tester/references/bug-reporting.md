@@ -39,7 +39,9 @@ supplier, so don't assume the buyer must approve it.
 
 ## results.json: `<runDir>/results.json`
 
-Add each case as soon as it finishes. **Steps, step screenshots, evidence screenshots and console/network
+Testers write one file per case, `<runDir>/results/NN.json`, holding one entry of the `results` list below.
+The supervisor writes the run details (every field except `results`, plus `"planned": <number of cases>`) once to
+`<runDir>/run.json`, and `scripts/merge-results.ts <runDir>` builds `results.json` from both. **Steps, step screenshots, evidence screenshots and console/network
 errors are taken from the browser log automatically**, so you only write what you judged.
 
 ```json
@@ -127,8 +129,30 @@ adds to the app's data.
 2. Discrepancies, most severe first: `D-01 [severity/kind] title (TC id)`, one line each.
 3. Blocked cases and why, including any guarded actions that were refused.
 4. The full path to `report-share.html` (open it in a browser and use the Download button) and to
-   `report.pdf`.
+   `report.pdf`, labelled as a **draft** until the review is done.
 5. "Findings are from an AI tester; confirm each before filing."
+6. Then the review gate below. It is not optional.
+
+## Review gate before the final report (every run)
+
+Many findings an AI tester reports are correct under Pactap business rules, so the QA engineer
+cross-verifies each one before the report is final (SKILL.md step 6a):
+
+1. `npx tsx .claude/skills/universal-qa-tester/scripts/review-bugs.ts <runDir>` writes `review.html`:
+   a tick box per finding (keep as a real bug), severity drop-down, reviewer note, evidence screenshot;
+   plus a switch to show or hide blocked cases, a keep box per blocked case and its editable reason.
+2. The user unticks what is not a bug and clicks **Save decisions** (`review-decisions-<run>.json` in
+   Downloads). Wait for them.
+3. `npx tsx .claude/skills/universal-qa-tester/scripts/apply-review.ts <runDir>` writes the final report:
+   rejected findings removed; a case whose findings were all rejected gets status `not-a-bug` ("Not a bug
+   (reviewed)", its own count, neither pass nor fail); `review-summary.md` lists what was kept, rejected
+   and changed. The unreviewed findings stay in `results-all.json` for a later re-review.
+   Anything excluded is removed entirely from the report (no mention, count or note); hidden blocked
+   cases leave it too. Kept blocked cases appear in a "Blocked test cases" table with their reason.
+4. The report's **Overall result**: pass percentage against the 90% benchmark, and FAILED if the user ticked
+   any failed case as core functionality on the review page (the report names those cases).
+
+Bug write-ups and Jira tickets are drafted only for findings the user kept.
 
 ## Bug write-up (one per real `bug`, for Jira or the team)
 
