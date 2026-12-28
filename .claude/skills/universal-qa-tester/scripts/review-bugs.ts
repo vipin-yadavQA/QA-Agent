@@ -24,6 +24,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { recallForFindings, type MemoryNote } from "../../../../src/memory.js";
 
 interface Disc { title?: string; severity?: string; kind?: string; step?: string; expected?: string; actual?: string; details?: string; impact?: string; reproducibility?: string; evidence?: string }
 interface Res { case?: number; title?: string; status?: string; priority?: string; core?: boolean; actual?: string; discrepancies?: Disc[] }
@@ -41,11 +42,19 @@ function evidenceFile(dir: string, caseNo: number | undefined, label: string | u
   return hits.length ? `screenshots/${String(caseNo).padStart(2, "0")}/${hits[hits.length - 1]}` : "";
 }
 
-function main() {
+/** What the reviewer decided about similar findings before. A reminder only: it never ticks or unticks anything. */
+const memoryNote = (notes: MemoryNote[]) =>
+  notes.length
+    ? `<div class="mem"><b>From earlier reviews</b> (a reminder; you decide)<ul>${notes
+        .map((n) => `<li>${n.confirmed ? "Kept as a bug" : "Rejected, not a bug"} on ${esc(n.date)}: ${esc(n.title)}${n.note ? ` <i>(${esc(n.note)})</i>` : ""}</li>`)
+        .join("")}</ul></div>`
+    : "";
+
+async function main() {
   const dir = process.argv[2];
   if (!dir || !fs.existsSync(dir)) throw new Error("Usage: review-bugs.ts <runDir>");
   const src = fs.existsSync(path.join(dir, "results-all.json")) ? "results-all.json" : "results.json";
-  const raw = JSON.parse(fs.readFileSync(path.join(dir, src), "utf8")) as { module?: string; feature?: string; results?: Res[] };
+  const raw = JSON.parse(fs.readFileSync(path.join(dir, src), "utf8")) as { module?: string; feature?: string; panel?: string; results?: Res[] };
   const run = path.basename(path.resolve(dir));
   const items: { id: string; caseNo?: number; caseTitle: string; status: string; d: Disc; img: string }[] = [];
   for (const r of raw.results ?? []) (r.discrepancies ?? []).forEach((d, i) => items.push({ id: `${r.case ?? "x"}-${i}`, caseNo: r.case, caseTitle: r.title ?? "", status: r.status ?? "", d, img: evidenceFile(dir, r.case, d.evidence) }));
@@ -54,6 +63,7 @@ function main() {
   const order: Record<string, number> = { critical: 0, major: 1, minor: 2, trivial: 3 };
   items.sort((a, b) => (order[a.d.severity ?? ""] ?? 9) - (order[b.d.severity ?? ""] ?? 9) || (a.caseNo ?? 0) - (b.caseNo ?? 0));
 
+  const notes = await recallForFindings(items.map((it) => ({ title: it.d.title ?? "", expected: it.d.expected, actual: it.d.actual })), { panel: raw.panel ?? "unknown", module: raw.module ?? raw.feature ?? "unknown", notRun: run });
   const cards = items.map((it, n) => `
 <section class="card f" data-id="${esc(it.id)}">
   <div class="head">
@@ -71,6 +81,7 @@ function main() {
   ${it.d.impact ? `<p><b>Impact:</b> ${esc(it.d.impact)}</p>` : ""}
   ${it.d.reproducibility ? `<p><b>Reproducibility:</b> ${esc(it.d.reproducibility)}</p>` : ""}
   ${it.img ? `<details><summary>Evidence screenshot (${esc(it.d.evidence)})</summary><a href="${esc(it.img)}" target="_blank"><img loading="lazy" src="${esc(it.img)}"></a></details>` : ""}
+  ${memoryNote(notes[n])}
   <div class="edit">
     <label>Severity <select class="s">${["critical", "major", "minor", "trivial"].map((s) => `<option${s === it.d.severity ? " selected" : ""}>${s}</option>`).join("")}</select></label>
     <label class="note">Reviewer note <input class="n" type="text" placeholder="e.g. correct as per business rule: …"></label>
@@ -127,6 +138,7 @@ table.core input{width:17px;height:17px}.st.fail{color:#b00020;font-weight:700}.
 .sect{font-size:18px;margin:24px 0 10px} .small{font-size:13px;color:#555;margin:6px 0 0}
 #blockedList.off{opacity:.45;pointer-events:none} .card.b{border-left-color:#9a6700} .card.b .note{display:block;margin-top:6px;font-size:13px;color:#555}
 .card.b input.br{width:100%;padding:5px;box-sizing:border-box;margin-top:3px;font:inherit;color:#1d2b24}
+.mem{background:#eef3fb;border:1px solid #c9d6ec;border-radius:6px;padding:6px 10px;font-size:13px;margin-top:8px}.mem ul{margin:4px 0 0;padding-left:18px}
 .edit{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px} .edit .note{flex:1} .edit input.n{width:100%;padding:5px;box-sizing:border-box}
 @media(max-width:700px){.grid{grid-template-columns:1fr}}
 </style></head><body>
@@ -171,4 +183,4 @@ refresh();
   console.log(`REVIEW ${path.resolve(file)}`);
   console.log(`${items.length} finding(s) and ${blocked.length} blocked case(s) to review (from ${src}). Open the page, untick what should not be in the report, click "Save decisions".`);
 }
-main();
+await main();

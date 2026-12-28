@@ -28,6 +28,39 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system
 header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
 header h1 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
 header .logo { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); color: var(--accent-fg); display: grid; place-items: center; font-weight: 800; font-size: 13px; }
+nav.views { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
+nav.views a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 7px 12px; border-radius: 8px; white-space: nowrap; }
+nav.views a:hover { color: var(--fg); }
+nav.views a[aria-current=page] { background: var(--accent-soft); color: var(--fg); }
+nav.views .n { background: var(--blocked); color: #fff; border-radius: 999px; padding: 0 7px; font-size: 11px; margin-left: 4px; }
+@media (max-width: 900px) { header { flex-wrap: wrap; } nav.views { order: 3; flex: 1 1 100%; } header .meta br { display: none; } }
+@media (max-width: 600px) { nav.views { flex-wrap: wrap; gap: 2px; } nav.views a { padding: 6px 8px; font-size: 13px; } header .meta { display: none; } }
+.view { display: contents; }
+main.one { grid-template-columns: minmax(0, 1fr); }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.modes .tab { text-transform: none; }
+.line { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
+.line li { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); }
+.tag { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--surface-2); border: 1px solid var(--line); white-space: nowrap; }
+.tag.need { color: var(--blocked); border-color: currentColor; } .tag.ok { color: var(--pass); border-color: currentColor; }
+.set-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.links a { white-space: nowrap; }
+.rev { border: 1px solid var(--line); border-left: 5px solid var(--accent); border-radius: 10px; padding: 12px 14px; margin-top: 12px; overflow-wrap: anywhere; }
+.rev.off { border-left-color: var(--line); } .rev.off .rt, .rev.off .cols { opacity: .5; } .rev.off .rt { text-decoration: line-through; }
+.rev .keep { margin: 0; display: flex; gap: 8px; align-items: center; } .rev input[type=checkbox], .core input { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.rev .rt { font-weight: 600; font-size: 15px; margin: 8px 0 2px; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .cols p { margin: 2px 0 8px; background: var(--surface-2); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; }
+.rev .edit { display: grid; grid-template-columns: 140px 1fr; gap: 10px; } .rev img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; margin-top: 6px; }
+.mem { background: var(--surface-2); border-radius: 8px; padding: 6px 10px; font-size: 13px; margin: 8px 0; } .mem ul { margin: 2px 0 0; padding-left: 18px; }
+.core { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; margin: 8px 0; }
+.save-bar { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); padding: 12px 0; margin-top: 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.save-bar .primary { flex: 0 0 auto; }
+.big-num { font-size: 30px; font-weight: 700; margin: 4px 0; }
+@media (max-width: 700px) {
+  .cols, .rev .edit { grid-template-columns: 1fr; }
+  table.stack thead { display: none; } table.stack tr { display: block; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin-bottom: 8px; }
+  table.stack td { display: block; border: 0; padding: 3px 0; } table.stack td:empty { display: none; }
+}
 header .meta { color: var(--muted); font-size: 12px; text-align: right; }
 main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 48px; display: grid; grid-template-columns: minmax(320px, 460px) 1fr; gap: 18px; }
 .full { grid-column: 1 / -1; }
@@ -91,7 +124,8 @@ a { color: var(--accent); }
 .count b { font-size: 15px; margin-right: 4px; }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .filters select, .filters input { width: auto; min-width: 140px; padding: 6px 8px; }
-.filters input { flex: 1; min-width: 180px; }
+.filters input[type=search] { flex: 1; min-width: 180px; }
+.filters .check input { min-width: 0; padding: 0; }
 .bug { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; background: var(--surface); }
 .bug summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 90px 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; }
 .bug summary::-webkit-details-marker { display: none; }
@@ -130,8 +164,6 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 @media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } }
 
 /* Test-case generation */
-.gen { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 18px; }
-@media (max-width: 900px) { .gen { grid-template-columns: 1fr; } }
 .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; color: var(--muted); cursor: pointer; background: var(--surface-2); }
 .drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .drop strong { color: var(--fg); }
@@ -142,9 +174,6 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 .files button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
 .check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-weight: 400; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); }
-.progress { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13px; }
-.progress li { padding: 3px 0; color: var(--muted); }
-.progress li:last-child { color: var(--fg); font-weight: 600; }
 .suite-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 .suite-bar select { width: auto; min-width: 130px; padding: 6px 8px; }
 .type-tag { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; background: var(--surface-2); border: 1px solid var(--line); white-space: nowrap; }
@@ -188,13 +217,12 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
 <body>
 <header>
   <h1><span class="logo">QA</span> QA Agent</h1>
+  <nav class="views" id="nav" aria-label="Screens">
+    <a href="#/test">Test</a><a href="#/cases">Test cases</a><a href="#/runs">Runs<span class="n hidden" id="navReview" title="Runs waiting for your review"></span></a><a href="#/bugs">Bugs</a><a href="#/cost" class="owner hidden">Cost</a><a href="#/settings" class="owner hidden">Settings</a>
+  </nav>
   <div class="head-right">
     <div class="meta" id="meta">Connecting…</div>
-    <button type="button" class="ghost hidden" id="shareBtn" title="Copy the link teammates use">Share link</button>
-    <button type="button" class="ghost" id="openAi">AI provider</button>
-    <button type="button" class="ghost" id="openSettings">Settings</button>
-    <button type="button" class="ghost" id="openMail">Email</button>
-    <button type="button" class="ghost hidden" id="signOut">Sign out</button>
+    <button type="button" class="ghost small hidden" id="signOut">Sign out</button>
   </div>
 </header>
 
@@ -262,7 +290,7 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
       </div>
       <label for="aiKey">API key <span class="hint" id="aiKeyHint"></span></label>
       <input type="password" id="aiKey" autocomplete="new-password">
-      <label for="aiModel">Model <span class="hint">pick from the list or type its name</span></label>
+      <label for="aiModel">Model <span class="hint" id="aiModelHint">pick from the list or type its name</span></label>
       <div class="row" style="flex-wrap:nowrap">
         <input type="text" id="aiModel" list="aiModels" autocomplete="off" style="flex:1">
         <button type="button" class="ghost" id="aiLoadModels">Load models</button>
@@ -274,8 +302,13 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
           <label for="aiMaxTokens">Max output tokens</label>
           <input type="text" id="aiMaxTokens" inputmode="numeric" placeholder="8192">
         </div>
+        <div>
+          <label for="aiMaxCost">Spending limit per run, US$ <span class="hint">0 = no limit; Claude only</span></label>
+          <input type="text" id="aiMaxCost" inputmode="decimal" placeholder="0">
+        </div>
       </div>
       <div class="note">Browser test runs need a model with <strong>tool (function) calling</strong>; screenshots and design files need <strong>vision</strong>. Small free models can generate test cases but often struggle to drive a browser. Use <em>Test connection</em> to check.</div>
+      <div class="note hidden" id="aiTeam"></div>
       <div class="actions">
         <button type="button" class="ghost" id="aiTest">Test connection</button>
         <button type="submit" class="primary" id="aiSave">Save</button>
@@ -330,12 +363,13 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
 </dialog>
 
 <div class="offline hidden" id="aiBanner" role="alert" style="background:var(--blocked)">
-  <strong>No AI provider set up.</strong> Open <strong>AI provider</strong> at the top right, choose a provider and model, and save.
+  <strong>No AI provider set up.</strong> Open <a href="#/settings" style="color:inherit">Settings</a> &gt; AI provider, add an API key, and save.
 </div>
 
-<main>
+<main id="main">
+<div class="view" data-view="test">
   <section class="card" aria-labelledby="task-h">
-    <h2 id="task-h">Test a module</h2>
+    <h2 id="task-h">What do you want to test?</h2>
     <form id="form">
       <label>Panel</label>
       <div class="panels" id="panels" role="radiogroup" aria-label="Panel"></div>
@@ -346,27 +380,42 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
       <label for="about">About the module <span class="hint">what it does and how it should behave</span></label>
       <textarea id="about" placeholder="Shoppers browse products, add them to the cart and check out. The cart badge shows the item count."></textarea>
 
-      <label for="instructions">Workflow to test <span class="hint">steps in plain English</span></label>
-      <textarea id="instructions" required placeholder="Add the first product to the cart.&#10;Open the cart.&#10;Verify the product is listed with its price."></textarea>
-      <div class="examples" id="examples" aria-label="Examples"></div>
-
-      <label for="testData">Test data <span class="hint">optional</span></label>
-      <textarea id="testData" placeholder="Email: qa.tester+001@example.com&#10;Country: India"></textarea>
-
-      <label>Reference documents <span class="hint">optional: the tester reads these and tests against them</span></label>
+      <label>Documents and design screenshots <span class="hint">optional</span></label>
       <div class="drop" id="taskDrop" tabindex="0" role="button" aria-label="Add reference documents">
         <strong>Drop the module's documents here</strong> or click to choose<br>
-        <span style="font-size:12px">Requirement / spec docs: PDF, Word (.docx), Excel (.xlsx/.xlsm), CSV, TXT, MD, and PNG/JPG design screenshots. An Excel/CSV test-case sheet is run case by case</span>
+        <span style="font-size:12px">PDF, Word (.docx), Excel (.xlsx/.xlsm), CSV, TXT, MD, PNG/JPG/WEBP</span>
       </div>
       <input type="file" id="taskFileInput" multiple accept=".pdf,.docx,.txt,.md,.csv,.tsv,.xlsx,.xlsm,.xltx,.xls,.ods,.json,.html,image/png,image/jpeg,image/webp,image/gif" class="hidden">
       <ul class="files" id="taskFileList"></ul>
 
-      <details class="more">
-        <summary>Safety options</summary>
-        <label for="allowed">Allow these risky buttons <span class="hint">comma-separated</span></label>
-        <input type="text" id="allowed" placeholder="e.g. Delete, Cancel">
-        <div class="note">Buttons named like delete, remove, pay, purchase, send, cancel, approve, accept, reject, decline or logout are refused unless listed here by their exact name.</div>
-      </details>
+      <div class="modes" role="tablist" aria-label="What to do">
+        <button type="button" class="tab" role="tab" data-mode="run" aria-selected="true">Run a workflow now</button>
+        <button type="button" class="tab" role="tab" data-mode="cases" aria-selected="false">Write test cases first</button>
+      </div>
+
+      <div id="modeRun">
+        <label for="instructions">Workflow to test <span class="hint">steps in plain English</span></label>
+        <textarea id="instructions" placeholder="Add the first product to the cart.&#10;Open the cart.&#10;Verify the product is listed with its price."></textarea>
+        <div class="examples" id="examples" aria-label="Examples"></div>
+        <div class="note">Added an Excel or CSV sheet of test cases above? Each case in it is run by itself.</div>
+
+        <label for="testData">Test data <span class="hint">optional</span></label>
+        <textarea id="testData" placeholder="Email: qa.tester+001@example.com&#10;Country: India"></textarea>
+
+        <details class="more">
+          <summary>Safety options</summary>
+          <label for="allowed">Allow these risky buttons <span class="hint">comma-separated</span></label>
+          <input type="text" id="allowed" placeholder="e.g. Delete, Cancel">
+          <div class="note">Buttons named like delete, remove, pay, purchase, send, cancel, approve, accept, reject, decline or logout are refused unless listed here by their exact name.</div>
+        </details>
+      </div>
+
+      <div id="modeCases" class="hidden">
+        <div class="note">The AI writes test cases from what you gave above. You then choose which ones to run.</div>
+        <label class="check"><input type="checkbox" id="gExplore" checked> Also look at the live app (logs in and reads the module's pages)</label>
+        <label for="gStart">Module start page <span class="hint">path, optional</span></label>
+        <input type="text" id="gStart" placeholder="/checkout" autocomplete="off">
+      </div>
 
       <div class="actions">
         <button type="submit" class="primary" id="run">Run test</button>
@@ -385,6 +434,7 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
       </div>
       <div class="screen" id="screen"><div class="empty">A Chrome window opens on this computer when a test runs.<br>Screenshots of each step appear here.</div></div>
       <div class="shot-caption" id="caption"></div>
+      <div id="lineBox" class="hidden"><strong>Waiting in line</strong><ul class="line" id="line"></ul></div>
       <label for="emailTo" style="margin-top:12px">Email report to <span class="hint">comma-separated; press Send, then run your test</span></label>
       <div class="row" style="flex-wrap:nowrap;gap:8px">
         <input type="text" id="emailTo" autocomplete="off" placeholder="dev-team@company.com, lead@company.com" style="flex:1;min-width:0">
@@ -401,6 +451,16 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
     </section>
   </div>
 
+</div>
+
+<div class="view hidden" data-view="cases">
+  <section class="card full" aria-labelledby="gen-h">
+    <div class="row">
+      <h2 id="gen-h" style="margin:0">Test cases</h2>
+      <select id="suitePick" aria-label="Saved test cases" style="width:auto;min-width:0;max-width:100%;flex:0 1 420px"><option value="">Open saved test cases…</option></select>
+    </div>
+    <div id="suiteView"><p class="muted">Open saved test cases, or <a href="#/test">write new ones</a>.</p></div>
+  </section>
   <section class="card full" aria-labelledby="tasks-h">
     <div class="row">
       <h2 id="tasks-h" style="margin:0">Saved tasks</h2>
@@ -409,52 +469,28 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
     <p class="note" style="margin:6px 0 12px">Every task that passes is remembered with its data and the steps that worked. Change the data and run it again.</p>
     <div id="tasks"><p class="muted">Loading…</p></div>
   </section>
+</div>
 
-  <section class="card full" aria-labelledby="gen-h">
-    <div class="row">
-      <h2 id="gen-h" style="margin:0">Generate test cases from documents and designs</h2>
-      <div class="row" style="gap:8px;flex:1 1 260px;justify-content:flex-end;min-width:0">
-        <label for="suitePick" class="muted" style="margin:0;font-weight:400">Saved suites</label>
-        <select id="suitePick" style="width:auto;min-width:0;max-width:100%;flex:1 1 220px"><option value="">Open a saved suite…</option></select>
-      </div>
+<div class="view hidden" data-view="runs">
+  <section class="card full" aria-labelledby="hist-h">
+    <h2 id="hist-h">Runs</h2>
+    <div class="filters">
+      <input type="search" id="runSearch" placeholder="Search runs…" aria-label="Search runs">
+      <select id="runPanel" aria-label="Panel"><option value="">All panels</option><option>admin</option><option>buyer</option><option>supplier</option></select>
+      <select id="runSource" aria-label="Tested by"><option value="">App and Claude Code</option><option value="app">This app</option><option value="claude">Claude Code</option></select>
+      <select id="runReview" aria-label="Review"><option value="">Any review state</option><option value="needed">Needs review</option><option value="done">Reviewed</option></select>
+      <label class="check owner hidden" style="margin:0"><input type="checkbox" id="runHidden"> Show hidden</label>
     </div>
-    <div class="gen">
-      <form id="genForm">
-        <label>Panel</label>
-        <div class="panels" id="genPanels" role="radiogroup" aria-label="Panel for generation"></div>
-
-        <label for="gModule">Module</label>
-        <input type="text" id="gModule" placeholder="e.g. Checkout" autocomplete="off" required>
-
-        <label for="gAbout">About the module <span class="hint">optional if documents explain it</span></label>
-        <textarea id="gAbout" style="min-height:70px" placeholder="Who uses it, the main workflow, key rules and limits."></textarea>
-
-        <label>Documents and design screenshots</label>
-        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add files">
-          <strong>Drop files here</strong> or click to choose<br>
-          <span style="font-size:12px">PDF, Word (.docx), Excel (.xlsx/.xlsm), CSV, TXT, MD, and PNG/JPG/WEBP screenshots</span>
-        </div>
-        <input type="file" id="fileInput" multiple accept=".pdf,.docx,.txt,.md,.csv,.tsv,.xlsx,.xlsm,.xltx,.xls,.ods,.json,.html,image/png,image/jpeg,image/webp,image/gif" class="hidden">
-        <ul class="files" id="fileList"></ul>
-
-        <label class="check"><input type="checkbox" id="gExplore" checked> Also look at the live app (logs in and reads the module's pages)</label>
-        <label for="gStart">Module start page <span class="hint">path, optional</span></label>
-        <input type="text" id="gStart" placeholder="/checkout" autocomplete="off">
-
-        <div class="actions">
-          <button type="submit" class="primary" id="genBtn">Generate test cases</button>
-          <button type="button" class="secondary hidden" id="genStop">Stop</button>
-        </div>
-        <div class="note" id="genMsg" role="status"></div>
-        <ul class="progress" id="genProgress"></ul>
-      </form>
-
-      <div id="suiteView">
-        <p class="muted">Generated test cases appear here. You choose which ones to run.</p>
-      </div>
-    </div>
+    <div class="table-wrap"><table class="stack">
+      <thead><tr><th>When</th><th>Module / workflow</th><th>Result</th><th>Bugs</th><th>Review</th><th></th></tr></thead>
+      <tbody id="history"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+    </table></div>
   </section>
+</div>
 
+<div class="view hidden" data-view="review"><section class="card full" id="review"></section></div>
+
+<div class="view hidden" data-view="bugs">
   <section class="card full" aria-labelledby="bugs-h">
     <div class="row">
       <h2 id="bugs-h" style="margin:0">Bugs found</h2>
@@ -462,21 +498,32 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
     </div>
     <div class="filters">
       <input type="search" id="bugSearch" placeholder="Search bugs, modules, steps…" aria-label="Search bugs">
+      <select id="bugState" aria-label="Review"><option value="">Confirmed and not reviewed</option><option value="yes">Confirmed</option><option value="no">Not reviewed</option></select>
       <select id="bugSeverity" aria-label="Severity"><option value="">All severities</option><option>critical</option><option>major</option><option>minor</option><option>trivial</option></select>
       <select id="bugPanel" aria-label="Panel"><option value="">All panels</option><option>admin</option><option>buyer</option><option>supplier</option></select>
       <select id="bugModule" aria-label="Module"><option value="">All modules</option></select>
     </div>
     <div id="bugs"><p class="muted">Loading…</p></div>
-    <p class="note">Bugs are reported by an AI tester. Confirm each one before filing it.</p>
+    <p class="note">Findings come from an AI tester. "Confirmed" ones were kept in a review; check the others before filing them.</p>
   </section>
+</div>
 
-  <section class="card full" aria-labelledby="hist-h">
-    <h2 id="hist-h">Previous runs</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>When</th><th>Panel</th><th>Module / workflow</th><th>Result</th><th>Bugs</th><th></th></tr></thead>
-      <tbody id="history"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
-    </table></div>
+<div class="view hidden" data-view="cost">
+  <section class="card full" aria-labelledby="cost-h">
+    <div class="row"><h2 id="cost-h" style="margin:0">AI cost of this app</h2><input type="month" id="costMonth" aria-label="Month" class="ghost" style="padding:6px 8px"></div>
+    <div id="cost"></div>
   </section>
+</div>
+
+<div class="view hidden" data-view="settings">
+  <section class="card full" aria-labelledby="set-h">
+    <h2 id="set-h">Settings</h2>
+    <div class="set-row"><div><strong>Panel logins</strong><div class="note" style="margin:0">Address, username and password of each portal</div></div><button type="button" class="ghost" id="openSettings">Open</button></div>
+    <div class="set-row"><div><strong>AI provider</strong><div class="note" style="margin:0">API key, model and spending limit</div></div><button type="button" class="ghost" id="openAi">Open</button></div>
+    <div class="set-row"><div><strong>Email</strong><div class="note" style="margin:0">The account reports are sent from</div></div><button type="button" class="ghost" id="openMail">Open</button></div>
+    <div class="set-row hidden" id="shareRow"><div><strong>Link for your team</strong><div class="note" style="margin:0">They sign in with the team password</div></div><button type="button" class="ghost" id="shareBtn">Copy link</button></div>
+  </section>
+</div>
 </main>
 
 <script>
@@ -505,10 +552,11 @@ async function serverFetch(url, opts) {
 async function checkServer() {
   try {
     await window.fetch("/api/health", { cache: "no-store" });
+    refreshLine();
     if (!$("offline").classList.contains("hidden")) {
       setOffline(false);
       loadPanels().catch(() => {});
-      loadHistory();
+      loadRuns();
       loadBugs();
       loadSuites();
     }
@@ -532,7 +580,7 @@ const EXAMPLES = [
 const DRAFT = "qa-agent-draft-v2";
 const FIELDS = ["module", "about", "instructions", "testData", "allowed"];
 function saveDraft() {
-  try { localStorage.setItem(DRAFT, JSON.stringify({ panel: selectedPanel(), ...Object.fromEntries(FIELDS.map((f) => [f, $(f).value])) })); } catch {}
+  try { localStorage.setItem(DRAFT, JSON.stringify({ panel: selectedPanel(), mode, ...Object.fromEntries(FIELDS.map((f) => [f, $(f).value])) })); } catch {}
 }
 function loadDraft() {
   try { return JSON.parse(localStorage.getItem(DRAFT) || "null"); } catch { return null; }
@@ -540,6 +588,22 @@ function loadDraft() {
 const selectedPanel = () => document.querySelector("input[name=panel]:checked")?.value;
 
 let source = null;
+/** What the form does: "run" a workflow now, or write "cases" first. */
+let mode = "run";
+function setMode(m) {
+  mode = m === "cases" ? "cases" : "run";
+  document.querySelectorAll(".modes .tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === mode)));
+  $("modeRun").classList.toggle("hidden", mode !== "run");
+  $("modeCases").classList.toggle("hidden", mode !== "cases");
+  labelRun();
+}
+function labelRun() {
+  $("run").textContent = runningJob ? "Add to the line" : mode === "run" ? "Run test" : "Write test cases";
+}
+document.querySelector(".modes").addEventListener("click", (ev) => {
+  const b = ev.target.closest(".tab");
+  if (b) { setMode(b.dataset.mode); saveDraft(); }
+});
 let allBugs = [];
 let browserVisible = true;
 
@@ -561,8 +625,9 @@ async function loadPanels() {
   const want = draft?.panel && document.querySelector(`input[name=panel][value="${draft.panel}"]:not(:disabled)`);
   (want || document.querySelector("input[name=panel]:not(:disabled)"))?.click();
   if (draft) for (const f of FIELDS) $(f).value = draft[f] || "";
-  renderGenPanels(data.panels);
-  if (data.active) data.activeKind === "generate" ? genWatch(data.active) : watch(data.active, true);
+  setMode(draft?.mode);
+  if (data.active) watch(data.active, { resumed: true, kind: data.activeKind });
+  refreshLine();
 }
 
 function renderExamples() {
@@ -581,7 +646,7 @@ function renderExamples() {
 }
 
 function setRunning(running) {
-  $("run").disabled = running;
+  labelRun();
   $("stop").classList.toggle("hidden", !running);
   if (running) setPill("running");
 }
@@ -628,7 +693,7 @@ function showResult(e) {
   const n = e.discrepancies.length;
   $("result").innerHTML = `<div class="row"><h2 style="margin:0">Result</h2><span class="status-pill st-${esc(e.status)}">${esc(e.status)}</span></div>
     <p>${esc(e.actual)}</p>
-    <p>${n ? `<strong>${n} bug${n > 1 ? "s" : ""} found</strong>, listed in <a href="#bugs-h">Bugs found</a> below.` : `<span class="muted">No bugs found.</span>`}
+    <p>${n ? `<strong>${n} bug${n > 1 ? "s" : ""} found</strong>, listed under <a href="#/bugs">Bugs</a>.` : `<span class="muted">No bugs found.</span>`}
     · <a href="${fileUrl(e.report)}" target="_blank" rel="noopener">Full report</a>
     · <a href="${fileUrl(e.report.replace(/report\.html$/, "activity.log"))}" target="_blank" rel="noopener">Activity log</a></p>
     <div class="share-row">${shareButtons(e.report.split(/[\\/]/)[0])}</div>
@@ -656,11 +721,20 @@ function resetTaskForm() {
 }
 
 /** A run ended: show a clear Finished banner, reset the inputs, and get ready for the next test. */
-function finishRun(id, result, emailStatus) {
+function finishRun(id, result, emailStatus, kind, suiteId) {
   let fromForm = false;
   try { fromForm = localStorage.getItem(FORM_RUN_KEY) === id; localStorage.removeItem(FORM_RUN_KEY); } catch {}
   if (fromForm) resetTaskForm();
   clearScreen();
+  if (kind === "generate") {
+    const b = $("doneBanner");
+    b.className = `done-banner ${suiteId ? "pass" : "blocked"}`;
+    b.innerHTML = suiteId
+      ? `<div><strong>✓ Test cases are ready</strong><div class="sub">Choose which ones to run.</div></div><a class="dl" href="#/cases">Open test cases</a>`
+      : `<div><strong>■ No test cases were written</strong><div class="sub">See Steps for why.</div></div>`;
+    setPill(suiteId ? "done" : "blocked");
+    return;
+  }
   // The addresses were for this test; clear them (default recipients, if set up, come back).
   setArmed("");
   try { localStorage.removeItem(EMAIL_KEY); } catch {}
@@ -682,28 +756,33 @@ function finishRun(id, result, emailStatus) {
     <button type="button" class="primary" id="nextTest">Start next test</button>`;
   $("nextTest").onclick = () => {
     b.classList.add("hidden");
-    $("task-h").scrollIntoView({ behavior: "smooth" });
     $("module").focus({ preventScroll: true });
   };
   if (!stopped) setPill(status);
 }
 
-function watch(id, resumed = false) {
+/** Follow a job live. `next` is set when it came up from the line by itself: the last result stays visible. */
+function watch(id, { resumed = false, kind = "run", next = false } = {}) {
   source?.close();
   $("timeline").dataset.fresh = "0";
-  $("result").classList.add("hidden");
-  $("doneBanner").classList.add("hidden");
+  if (!next) {
+    $("result").classList.add("hidden");
+    $("doneBanner").classList.add("hidden");
+  }
   let lastResult = null;
   let emailStatus = "";
-  if (!resumed) $("screen").innerHTML = `<div class="empty">${browserVisible ? "Opening Chrome and logging in…" : "Starting the browser and logging in…"}</div>`;
+  let suiteId = "";
+  const generating = kind === "generate";
+  if (!resumed || generating) $("screen").innerHTML = `<div class="empty">${generating ? "Writing test cases. This takes a few minutes; see Steps." : browserVisible ? "Opening Chrome and logging in…" : "Starting the browser and logging in…"}</div>`;
+  runningJob = id;
   setRunning(true);
   $("stop").dataset.id = id;
-  runningJob = id;
   renderEmailNote();
   source = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
   source.onmessage = (m) => {
     const e = JSON.parse(m.data);
     if (e.type === "shot") showShot(e);
+    else if (e.type === "suite") { suiteId = e.id; openSuite(e.id); loadSuites(e.id); }
     else if (e.type === "result") { lastResult = e; showResult(e); loadBugs(); }
     else {
       if (e.type === "status" && /^(Report emailed|Email failed|The report was not emailed)/.test(e.text)) emailStatus = e.text;
@@ -712,71 +791,40 @@ function watch(id, resumed = false) {
   };
   source.addEventListener("end", () => {
     source.close();
-    setRunning(false);
     runningJob = null;
-    finishRun(id, lastResult, emailStatus);
+    setRunning(false);
+    finishRun(id, lastResult, emailStatus, kind, suiteId);
     if ($("pill").textContent.toLowerCase().includes("running")) setPill("blocked");
-    loadHistory();
+    loadRuns();
     loadBugs();
     loadTasks();
+    refreshLine();
   });
 }
 
-function renderBugs() {
-  const q = $("bugSearch").value.trim().toLowerCase();
-  const sev = $("bugSeverity").value, panel = $("bugPanel").value, mod = $("bugModule").value;
-  const list = allBugs.filter((b) =>
-    (!sev || b.severity === sev) && (!panel || b.panel === panel) && (!mod || b.module === mod) &&
-    (!q || [b.title, b.module, b.step, b.expected, b.actual, b.test].join(" ").toLowerCase().includes(q)));
-  const counts = ["critical", "major", "minor", "trivial"].map((s) => [s, allBugs.filter((b) => b.severity === s).length]);
-  $("counts").innerHTML = counts.map(([s, n]) => `<span class="count"><b class="sev-${s}">${n}</b>${s}</span>`).join("");
-  $("bugs").innerHTML = list.length ? list.map((b) => `
-    <details class="bug">
-      <summary>
-        <span class="sev sev-${esc(b.severity)}">${esc(b.severity)}</span>
-        <span><span class="t">${esc(b.title)}</span><br><span class="sub">${esc(b.module)} · ${esc(b.panel)} panel · ${esc(b.kind)}</span></span>
-        <span class="sub">${esc(when(b.foundAt))}</span>
-      </summary>
-      <div class="body">
-        <dl>
-          <dt>Step</dt><dd>${esc(b.step)}</dd>
-          <dt>Expected</dt><dd>${esc(b.expected)}</dd>
-          <dt>Actual</dt><dd>${esc(b.actual)}</dd>
-          <dt>Test</dt><dd>${esc(b.test)}</dd>
-          <dt>Report</dt><dd><a href="${fileUrl(b.report)}" target="_blank" rel="noopener">Open full report</a></dd>
-        </dl>
-        <div class="ev">${b.evidence ? `<a href="${fileUrl(b.evidence)}" target="_blank" rel="noopener"><img src="${fileUrl(b.evidence)}" alt="Evidence screenshot" loading="lazy"></a>` : `<span class="muted">No screenshot attached.</span>`}</div>
-      </div>
-    </details>`).join("")
-    : `<p class="muted">${allBugs.length ? "No bugs match these filters." : "No bugs found yet. Run a test and any bugs will be listed here."}</p>`;
-}
-
-async function loadBugs() {
+/** Show the tests waiting in line, and follow the next one when it starts. */
+async function refreshLine() {
   try {
-    allBugs = await (await serverFetch("/api/bugs")).json();
-    const modules = [...new Set(allBugs.map((b) => b.module))].sort();
-    const current = $("bugModule").value;
-    $("bugModule").innerHTML = `<option value="">All modules</option>` + modules.map((m) => `<option ${m === current ? "selected" : ""}>${esc(m)}</option>`).join("");
-    renderBugs();
-  } catch {
-    $("bugs").innerHTML = `<p class="muted">Could not load bugs.</p>`;
-  }
+    const res = await window.fetch("/api/queue", { cache: "no-store" });
+    if (!res.ok) return;
+    const q = await res.json();
+    $("lineBox").classList.toggle("hidden", !q.waiting.length);
+    $("line").innerHTML = q.waiting.map((j) => `<li><span>${esc(j.title)}</span><button type="button" class="ghost small" data-id="${esc(j.id)}">Remove</button></li>`).join("");
+    if (q.active && !runningJob) watch(q.active.id, { kind: q.active.kind, next: true });
+  } catch {}
 }
-
-async function loadHistory() {
-  try {
-    const rows = await (await serverFetch("/api/history")).json();
-    $("history").innerHTML = rows.length
-      ? rows.map((r) => `<tr><td class="muted">${esc(when(r.startedAt))}</td><td>${esc(r.panel)}</td><td>${esc(r.title)}${r.documents ? ` <span class="muted" title="Reference documents used">· ${r.documents} doc(s)</span>` : ""}</td>
-          <td><span class="status-pill st-${esc(String(r.status).split(" ")[0])}">${esc(r.status)}</span></td><td>${esc(r.discrepancies)}</td>
-          <td class="nowrap"><a href="${fileUrl(r.report)}" target="_blank" rel="noopener">Report</a>${r.log ? ` · <a href="${fileUrl(r.log)}" target="_blank" rel="noopener">Log</a>` : ""}
-            · <a href="/api/reports/${encodeURIComponent(r.id)}/download?as=pdf" title="Download PDF to share">PDF</a>
-            · <a href="/api/reports/${encodeURIComponent(r.id)}/download?as=html" title="Download single-file HTML to share">HTML</a>
-            · <a href="#" class="mail-report" data-id="${esc(r.id)}" title="Email this report">Email</a></td></tr>`).join("")
-      : `<tr><td colspan="6" class="muted">No runs yet.</td></tr>`;
-  } catch {
-    $("history").innerHTML = `<tr><td colspan="6" class="muted">Could not load history.</td></tr>`;
-  }
+$("line").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button[data-id]");
+  if (!b) return;
+  await serverFetch(`/api/runs/${encodeURIComponent(b.dataset.id)}/stop`, { method: "POST" });
+  refreshLine();
+});
+/** A job was added: follow it if it started, else show it in the line. Returns true when it waits. */
+function follow(job, kind = "run") {
+  location.hash = "#/test";
+  if (!job.waiting) { watch(job.id, { kind }); return false; }
+  refreshLine();
+  return true;
 }
 
 $("form").addEventListener("input", saveDraft);
@@ -785,23 +833,33 @@ $("form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   $("formMsg").textContent = "";
   $("formMsg").classList.remove("err-msg");
-  const body = {
+  const files = taskUploads.map(({ name, type, data }) => ({ name, type, data }));
+  const cases = mode === "cases";
+  const body = cases ? {
+    panel: selectedPanel(), module: $("module").value, about: $("about").value, files,
+    exploreLive: $("gExplore").checked, startPath: $("gStart").value,
+  } : {
     panel: selectedPanel(), module: $("module").value, about: $("about").value,
     instructions: $("instructions").value, testData: $("testData").value, allowedActions: $("allowed").value,
-    files: taskUploads.map(({ name, type, data }) => ({ name, type, data })),
+    files,
     emailTo: emailForRun(),
   };
   if (!body.panel) { $("formMsg").textContent = "Pick a panel that is set up."; $("formMsg").classList.add("err-msg"); return; }
+  if (cases && !body.module.trim()) { $("formMsg").textContent = "Enter the module name first."; $("formMsg").classList.add("err-msg"); return; }
   $("run").disabled = true;
   try {
-    const res = await serverFetch("/api/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await serverFetch(cases ? "/api/suites/generate" : "/api/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
-    try { localStorage.setItem(FORM_RUN_KEY, data.id); } catch {}
-    watch(data.id);
+    if (!cases && !data.waiting) try { localStorage.setItem(FORM_RUN_KEY, data.id); } catch {}
+    if (follow(data, cases ? "generate" : "run")) {
+      if (!cases) resetTaskForm();
+      $("formMsg").textContent = "Added to the line. It starts by itself when the tests before it finish.";
+    }
   } catch (e) {
     $("formMsg").textContent = e.message;
     $("formMsg").classList.add("err-msg");
+  } finally {
     $("run").disabled = false;
   }
 });
@@ -809,7 +867,6 @@ $("stop").addEventListener("click", async () => {
   const id = $("stop").dataset.id;
   if (id) await serverFetch(`/api/runs/${encodeURIComponent(id)}/stop`, { method: "POST" });
 });
-for (const id of ["bugSearch", "bugSeverity", "bugPanel", "bugModule"]) $(id).addEventListener("input", renderBugs);
 
 // ---------------- Settings ----------------
 let settings = [];
@@ -831,7 +888,7 @@ async function openSettings(panel) {
   try {
     settings = await (await serverFetch("/api/settings")).json();
   } catch (e) {
-    $("meta").textContent = e.message;
+    alert(e.message);
     return;
   }
   settingsPanel = panel || selectedPanel() || "admin";
@@ -867,7 +924,7 @@ $("settingsForm").addEventListener("submit", async (ev) => {
 
 // ---------------- AI provider ----------------
 const AI_PRESETS = {
-  anthropic: { provider: "anthropic", url: "", max: 64000, note: "Key from console.anthropic.com > API Keys." },
+  anthropic: { provider: "anthropic", url: "", max: 64000, note: "Key from console.anthropic.com > API Keys. That is all you need: QA Agent picks the cheapest good model for each job." },
   openai: { provider: "openai", url: "https://api.openai.com/v1", max: 16000, note: "Key from platform.openai.com > API keys." },
   gemini: { provider: "openai", url: "https://generativelanguage.googleapis.com/v1beta/openai", max: 8192, note: "Free key from aistudio.google.com > Get API key. Gemini models support tools and images." },
   groq: { provider: "openai", url: "https://api.groq.com/openai/v1", max: 8192, note: "Free key from console.groq.com > API Keys. Very fast; choose a model that supports tool use." },
@@ -888,6 +945,9 @@ function presetFor(s) {
 function applyPreset(key, keepUrl) {
   const p = AI_PRESETS[key];
   $("aiUrlRow").classList.toggle("hidden", p.provider === "anthropic");
+  const claude = p.provider === "anthropic";
+  $("aiModelHint").textContent = claude ? "leave empty: picked automatically for each job" : "pick from the list or type its name";
+  $("aiModel").placeholder = claude ? "Automatic (recommended)" : "";
   if (!keepUrl) {
     $("aiBaseUrl").value = p.url;
     $("aiMaxTokens").value = p.max;
@@ -898,6 +958,13 @@ function applyPreset(key, keepUrl) {
   const same = aiSaved && aiSaved.hasKey && presetFor(aiSaved) === key && (p.provider === "anthropic" || aiSaved.baseUrl === $("aiBaseUrl").value.replace(/\/+$/, ""));
   $("aiKeyHint").textContent = same ? "saved; leave blank to keep it" : key === "ollama" || key === "lmstudio" ? "not needed" : "required";
 }
+/** Which model does which job, for the saved settings. */
+function showTeam() {
+  const team = (aiSaved && aiSaved.team) || [];
+  const several = new Set(team.map((t) => t.model)).size > 1;
+  $("aiTeam").classList.toggle("hidden", !several);
+  $("aiTeam").innerHTML = several ? `<strong>Agent team</strong> (${aiSaved.model ? "the model above is the standard tester" : "picked automatically"})<br>${team.map((t) => `${esc(t.role)}: <code>${esc(t.model)}</code>, ${esc(t.job)}`).join("<br>")}` : "";
+}
 function aiBody() {
   const key = $("aiPreset").value;
   return {
@@ -907,6 +974,7 @@ function aiBody() {
     model: $("aiModel").value.trim(),
     vision: $("aiVision").checked,
     maxOutputTokens: Number($("aiMaxTokens").value) || AI_PRESETS[key].max,
+    maxCostUsd: $("aiMaxCost").value.trim() || 0,
   };
 }
 function aiMsg(text, err) {
@@ -922,15 +990,17 @@ async function aiPost(path, body) {
 $("openAi").addEventListener("click", async () => {
   try {
     aiSaved = await (await serverFetch("/api/settings/ai")).json();
-  } catch (e) { $("meta").textContent = e.message; return; }
+  } catch (e) { alert(e.message); return; }
   const key = presetFor(aiSaved);
   $("aiPreset").value = key;
   $("aiBaseUrl").value = aiSaved.baseUrl || AI_PRESETS[key].url;
   $("aiModel").value = aiSaved.model || "";
   $("aiVision").checked = aiSaved.vision !== false;
   $("aiMaxTokens").value = aiSaved.maxOutputTokens || AI_PRESETS[key].max;
+  $("aiMaxCost").value = aiSaved.maxCostUsd || "";
   $("aiKey").value = "";
   applyPreset(key, true);
+  showTeam();
   aiMsg("");
   $("aiDlg").showModal();
 });
@@ -959,36 +1029,16 @@ $("aiForm").addEventListener("submit", async (ev) => {
     aiSaved = await aiPost("/api/settings/ai", aiBody());
     $("aiKey").value = "";
     applyPreset($("aiPreset").value, true);
-    aiMsg(`Saved. QA Agent now uses ${aiSaved.model}.`);
+    showTeam();
+    aiMsg(`Saved. ${aiSaved.model ? `QA Agent now uses ${aiSaved.model}` : "QA Agent now picks the model for each job"}.`);
     loadPanels();
   } catch (e) { aiMsg(e.message, true); }
 });
 
 // ---------------- Test-case generation ----------------
-let uploads = [];
 let currentSuite = null;
-let genSource = null;
 const MAX_IMAGE = 5 * 1024 * 1024;
 
-function renderGenPanels(panels) {
-  const keep = document.querySelector("input[name=genPanel]:checked")?.value || selectedPanel();
-  $("genPanels").innerHTML = panels.map((p) => {
-    const ready = Boolean(p.baseUrl && p.hasLogin);
-    return `<label class="panel-opt"><input type="radio" name="genPanel" value="${esc(p.panel)}">
-      <span><i class="dot ${ready ? "" : "off"}"></i>${esc(p.panel)}<small>${ready ? "ready to run" : "set up in Settings to run"}</small></span></label>`;
-  }).join("");
-  const pick = keep && document.querySelector(`input[name=genPanel][value="${keep}"]`);
-  (pick || document.querySelector("input[name=genPanel]"))?.click();
-}
-const genPanel = () => document.querySelector("input[name=genPanel]:checked")?.value;
-
-function renderFiles() {
-  $("fileList").innerHTML = uploads.map((u, i) => {
-    const thumb = u.type.startsWith("image/") ? `<img src="data:${esc(u.type)};base64,${u.data}" alt="">` : `<span class="doc-ico">${esc((u.name.split(".").pop() || "DOC").toUpperCase().slice(0, 4))}</span>`;
-    return `<li>${thumb}<span class="name" title="${esc(u.name)}">${esc(u.name)} <span class="muted">· ${(u.size / 1024).toFixed(0)} KB</span></span>
-      <button type="button" data-i="${i}" aria-label="Remove ${esc(u.name)}">×</button></li>`;
-  }).join("");
-}
 function readFile(file) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -1001,39 +1051,13 @@ function readFile(file) {
 function legacySheetMsg(f) {
   return /\.(xls|xlsb|ods|numbers)$/i.test(f.name) ? `${f.name}: old .xls/.ods spreadsheets can't be read. Open it in Excel, choose Save As → Excel Workbook (.xlsx), and upload that.` : "";
 }
-async function addFiles(list) {
-  $("genMsg").classList.remove("err-msg");
-  $("genMsg").textContent = "";
-  for (const f of list) {
-    if (legacySheetMsg(f) || (f.type.startsWith("image/") && f.size > MAX_IMAGE)) {
-      $("genMsg").textContent = legacySheetMsg(f) || `${f.name} is over 5 MB; resize or crop it.`;
-      $("genMsg").classList.add("err-msg");
-      continue;
-    }
-    uploads.push({ name: f.name, type: f.type || "application/octet-stream", size: f.size, data: await readFile(f) });
-  }
-  renderFiles();
-}
-$("drop").addEventListener("click", () => $("fileInput").click());
-$("drop").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("fileInput").click(); } });
-$("fileInput").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
-$("drop").addEventListener("dragover", (e) => { e.preventDefault(); $("drop").classList.add("over"); });
-$("drop").addEventListener("dragleave", () => $("drop").classList.remove("over"));
-$("drop").addEventListener("drop", (e) => { e.preventDefault(); $("drop").classList.remove("over"); addFiles([...e.dataTransfer.files]); });
-$("fileList").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-i]");
-  if (!b) return;
-  uploads.splice(Number(b.dataset.i), 1);
-  renderFiles();
-});
-// Paste a screenshot straight from the clipboard (into whichever form has focus).
+// Paste a screenshot straight from the clipboard into the form.
 document.addEventListener("paste", (e) => {
-  const inTask = $("form").contains(document.activeElement);
-  if (!inTask && !$("genForm").contains(document.activeElement) && document.activeElement !== document.body) return;
+  if (currentView() !== "test") return;
   const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
   if (!files.length) return;
   const named = files.map((f, i) => new File([f], f.name && f.name !== "image.png" ? f.name : `pasted-${Date.now()}-${i}.png`, { type: f.type }));
-  inTask ? addTaskFiles(named) : addFiles(named);
+  addTaskFiles(named);
 });
 
 // ---------------- Reference documents for a live test ----------------
@@ -1075,61 +1099,10 @@ $("taskFileList").addEventListener("click", (e) => {
   renderTaskFiles();
 });
 
-$("genForm").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  $("genMsg").classList.remove("err-msg");
-  $("genMsg").textContent = "";
-  const body = {
-    panel: genPanel(), module: $("gModule").value, about: $("gAbout").value,
-    files: uploads.map(({ name, type, data }) => ({ name, type, data })),
-    exploreLive: $("gExplore").checked, startPath: $("gStart").value,
-  };
-  $("genBtn").disabled = true;
-  try {
-    const res = await serverFetch("/api/suites/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || res.statusText);
-    genWatch(data.id);
-  } catch (e) {
-    $("genMsg").textContent = e.message;
-    $("genMsg").classList.add("err-msg");
-    $("genBtn").disabled = false;
-  }
-});
-$("genStop").addEventListener("click", async () => {
-  const id = $("genStop").dataset.id;
-  if (id) await serverFetch(`/api/runs/${encodeURIComponent(id)}/stop`, { method: "POST" });
-});
-
-function genWatch(id) {
-  genSource?.close();
-  $("genBtn").disabled = true;
-  $("genStop").classList.remove("hidden");
-  $("genStop").dataset.id = id;
-  $("genProgress").innerHTML = "";
-  genSource = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
-  genSource.onmessage = (m) => {
-    const e = JSON.parse(m.data);
-    if (e.type === "status") {
-      const li = document.createElement("li");
-      li.textContent = `${time(e.at)} · ${e.text}`;
-      $("genProgress").appendChild(li);
-    } else if (e.type === "suite") {
-      openSuite(e.id);
-      loadSuites(e.id);
-    }
-  };
-  genSource.addEventListener("end", () => {
-    genSource.close();
-    $("genBtn").disabled = false;
-    $("genStop").classList.add("hidden");
-  });
-}
-
 async function loadSuites(selectId) {
   try {
     const list = await (await serverFetch("/api/suites")).json();
-    $("suitePick").innerHTML = `<option value="">Open a saved suite…</option>` + list.map((s) =>
+    $("suitePick").innerHTML = `<option value="">Open saved test cases…</option>` + list.map((s) =>
       `<option value="${esc(s.id)}" ${s.id === selectId ? "selected" : ""}>${esc(s.module)} · ${esc(s.panel)} · ${s.cases} cases · ${esc(when(s.createdAt))}</option>`).join("");
   } catch {}
 }
@@ -1223,8 +1196,7 @@ async function runSelected() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
     ids.forEach((id) => markCase(id, "queued"));
-    watch(data.id);
-    $("live-h").scrollIntoView({ behavior: "smooth" });
+    follow(data);
   } catch (e) {
     $("runSelMsg").textContent = e.message;
     $("runSelMsg").classList.add("err-msg");
@@ -1256,7 +1228,7 @@ function renderTasks() {
   const open = new Set([...box.querySelectorAll("details.task[open]")].map((d) => d.dataset.id));
   const q = ($("taskSearch").value || "").trim().toLowerCase();
   if (!savedTasks.length) {
-    box.innerHTML = `<p class="muted">No saved tasks yet. Run a workflow above; when it passes it appears here.</p>`;
+    box.innerHTML = `<p class="muted">No saved tasks yet. Run a workflow; when it passes it appears here.</p>`;
     return;
   }
   const list = savedTasks.filter((t) => !q || [t.name, t.module, t.instructions, t.panel].join(" ").toLowerCase().includes(q));
@@ -1312,8 +1284,9 @@ $("tasks").addEventListener("click", async (ev) => {
     $("instructions").value = task.instructions;
     $("testData").value = [...task.fields.map((f) => `${f.name}: ${f.value}`), task.notes].filter(Boolean).join("\n");
     $("allowed").value = task.allowedActions.join(", ");
+    setMode("run");
     saveDraft();
-    $("task-h").scrollIntoView({ behavior: "smooth" });
+    location.hash = "#/test";
     // Bring the task's reference documents into the form too.
     taskUploads = [];
     for (const d of task.documents || []) {
@@ -1327,7 +1300,7 @@ $("tasks").addEventListener("click", async (ev) => {
     }
     renderTaskFiles();
   } else if (ev.target.closest(".tdel")) {
-    if (!confirm(`Delete the saved task "${task.name}"? Its reports stay in Previous runs.`)) return;
+    if (!confirm(`Delete the saved task "${task.name}"? Its reports stay under Runs.`)) return;
     try {
       const res = await serverFetch(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" });
       if (!res.ok) throw new Error((await res.json()).error);
@@ -1350,8 +1323,7 @@ $("tasks").addEventListener("click", async (ev) => {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
-      watch(data.id);
-      $("live-h").scrollIntoView({ behavior: "smooth" });
+      follow(data);
     } catch (e) {
       msg.textContent = e.message;
       msg.classList.add("err-msg");
@@ -1431,7 +1403,7 @@ $("emailSend").addEventListener("click", async () => {
   if (bad.length) return renderEmailNote(`Not a valid email address: ${bad.join(", ")}`, true);
   const to = list.join(", ");
   if (!mailState.ready) {
-    if (whoami.role !== "admin") return renderEmailNote("Email is not set up on this QA Agent yet. Ask its owner to set it up (Email button).", true);
+    if (whoami.role !== "admin") return renderEmailNote("Email is not set up on this QA Agent yet. Ask its owner to set it up (Settings > Email).", true);
     // One-time setup: open the sending-account form; after Save, this Send carries on by itself.
     sendAfterSetup = true;
     $("openMail").click();
@@ -1446,7 +1418,7 @@ $("emailSend").addEventListener("click", async () => {
 });
 $("openMail").addEventListener("click", async () => {
   let m;
-  try { m = await (await serverFetch("/api/settings/email")).json(); } catch (e) { $("meta").textContent = e.message; return; }
+  try { m = await (await serverFetch("/api/settings/email")).json(); } catch (e) { alert(e.message); return; }
   const preset = Object.entries(MAIL_PRESETS).find(([, p]) => p && p.host === m.host)?.[0] || (m.host ? "custom" : "gmail");
   $("mPreset").value = preset;
   const p = MAIL_PRESETS[preset];
@@ -1496,39 +1468,19 @@ $("mailForm").addEventListener("submit", async (ev) => {
     await loadEmail();
   } catch (e) { mailMsg(e.message, true); }
 });
-$("history").addEventListener("click", async (ev) => {
-  const a = ev.target.closest(".mail-report");
-  if (!a) return;
-  ev.preventDefault();
-  if (!mailState.ready) { alert(whoami.role === "admin" ? "Set up email first: Email button at the top right." : "Email is not set up on this QA Agent yet."); return; }
-  const to = window.prompt("Email this report to (comma-separated):", $("emailTo").value || mailState.defaultTo);
-  if (!to) return;
-  const label = a.textContent;
-  a.textContent = "Sending…";
-  try {
-    const r = await aiPost(`/api/reports/${encodeURIComponent(a.dataset.id)}/email`, { to });
-    a.textContent = "Sent ✓";
-    a.title = r.message;
-  } catch (e) {
-    a.textContent = label;
-    alert(`Email failed: ${e.message}`);
-  }
-  setTimeout(() => { if (a.isConnected && a.textContent === "Sent ✓") a.textContent = label; }, 4000);
-});
-
 // ---------------- Who is using it ----------------
 async function loadWhoami() {
   try {
     const me = await (await serverFetch("/api/whoami")).json();
     whoami = me;
     renderTasks();
-    $("openSettings").classList.toggle("hidden", me.role !== "admin");
-    $("openAi").classList.toggle("hidden", me.role !== "admin");
-    $("openMail").classList.toggle("hidden", me.role !== "admin");
+    document.querySelectorAll(".owner").forEach((el) => el.classList.toggle("hidden", me.role !== "admin"));
+    showView();
+    renderRuns();
     renderEmailNote();
     $("signOut").classList.toggle("hidden", me.local);
     const url = me.shareUrls?.[0];
-    $("shareBtn").classList.toggle("hidden", !url);
+    $("shareRow").classList.toggle("hidden", !url);
     $("shareBtn").dataset.url = url || "";
   } catch {}
 }
@@ -1540,18 +1492,20 @@ $("shareBtn").addEventListener("click", async () => {
   } catch {
     window.prompt("Share this link with your team:", url);
   }
-  setTimeout(() => ($("shareBtn").textContent = "Share link"), 2500);
+  setTimeout(() => ($("shareBtn").textContent = "Copy link"), 2500);
 });
 $("signOut").addEventListener("click", async () => {
   await window.fetch("/api/logout", { method: "POST" }).catch(() => {});
   location.href = "/login";
 });
-
+</script>
+<script src="/runs.js"></script>
+<script>
 loadWhoami();
 loadEmail();
 renderExamples();
 loadPanels().catch(() => { $("meta").textContent = "Cannot reach the QA agent. Start it with the QA Agent launcher."; });
-loadHistory();
+loadRuns();
 loadBugs();
 loadSuites();
 loadTasks();

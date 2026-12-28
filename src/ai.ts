@@ -1,7 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
 import { z } from "zod";
+import { recordCall } from "./ledger.js";
+import { aiSettings, roleSettings, type AiSettings, type ProviderKind } from "./ai-settings.js";
+import { markUnavailable, ROLE_INFO, supportsEffort, supportsFallback, type Role } from "./models.js";
 
 /**
  * One interface for every AI provider. Two connectors:
@@ -16,10 +23,11 @@ import { z } from "zod";
 
 export type ImageType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 export type Part =
-  | { type: "text"; text: string }
-  | { type: "image"; mediaType: ImageType; data: string }
+  /** cache: everything up to and including this part is the same in other requests, so keep it cached (Claude; at most 2 per request). */
+  | { type: "text"; text: string; cache?: boolean }
+  | { type: "image"; mediaType: ImageType; data: string; cache?: boolean }
   /** A reference document: plain text, or a PDF (base64) that providers without PDF support get as text. */
-  | { type: "document"; title: string; text?: string; pdfBase64?: string };
+  | { type: "document"; title: string; text?: string; pdfBase64?: string; cache?: boolean };
 
 export interface ToolCall {
   id: string;
@@ -56,6 +64,8 @@ export interface ChatResult {
   raw?: unknown;
 }
 export interface ChatRequest {
+  /** Picks the model and effort; the standard tester when left out. */
+  role?: Role;
   system: string;
   messages: ChatMessage[];
   tools?: ToolSpec[];
@@ -65,39 +75,7 @@ export interface ChatRequest {
 
 // ---------- Settings ----------
 
-export type ProviderKind = "anthropic" | "openai";
-export interface AiSettings {
-  provider: ProviderKind;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  /** Whether the model can look at images (screenshots, design files). */
-  vision: boolean;
-  maxOutputTokens: number;
-}
-
-/** Current settings. Older setups with only ANTHROPIC_API_KEY / ANTHROPIC_MODEL keep working. */
-export function aiSettings(env: NodeJS.ProcessEnv = process.env): AiSettings {
-  const provider: ProviderKind = (env.AI_PROVIDER || "").toLowerCase() === "openai" || (!env.AI_PROVIDER && env.AI_BASE_URL) ? "openai" : "anthropic";
-  if (provider === "anthropic") {
-    return {
-      provider,
-      baseUrl: env.AI_BASE_URL || "",
-      apiKey: env.AI_API_KEY || env.ANTHROPIC_API_KEY || "",
-      model: env.AI_MODEL || env.ANTHROPIC_MODEL || "claude-opus-5-5",
-      vision: env.AI_VISION !== "false",
-      maxOutputTokens: Number(env.AI_MAX_OUTPUT_TOKENS) || 64000,
-    };
-  }
-  return {
-    provider,
-    baseUrl: (env.AI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, ""),
-    apiKey: env.AI_API_KEY || "",
-    model: env.AI_MODEL || "",
-    vision: env.AI_VISION !== "false",
-    maxOutputTokens: Number(env.AI_MAX_OUTPUT_TOKENS) || 8192,
-  };
-}
+export { aiSettings, roleSettings, type AiSettings, type ProviderKind };
 
 export function assertAiReady(s = aiSettings()) {
   if (!s.model) throw new Error("No AI model chosen: pick one in Settings > AI provider");
@@ -112,22 +90,50 @@ export const modelLabel = (s = aiSettings()) => s.model || "(no model)";
 
 /** One model turn, with optional tools. */
 export async function chat(req: ChatRequest): Promise<ChatResult> {
-  const s = aiSettings();
-  assertAiReady(s);
-  return s.provider === "anthropic" ? anthropicChat(s, req) : openaiChat(s, req);
+  const role = req.role ?? "executor";
+  return withModel(role, async (s) => {
+    const started = Date.now();
+    const r = s.provider === "anthropic" ? await anthropicChat(s, req) : await openaiChat(s, req);
+    recordCall({ role, model: s.model, usage: r.usage, ms: Date.now() - started, stop: r.stop });
+    return r;
+  });
+}
+
+/** The account may not use this model: unknown to it, no permission, or it needs a data-retention setting. */
+const noAccess = (e: unknown) =>
+  (e instanceof Anthropic.NotFoundError && /model/i.test(e.message)) ||
+  (e instanceof Anthropic.PermissionDeniedError && /model/i.test(e.message)) ||
+  (e instanceof Anthropic.BadRequestError && /retention/i.test(e.message));
+
+/** Runs a request with the role's model, moving to its stand-in when the account has no access to it. */
+async function withModel<T>(role: Role, run: (s: AiSettings) => Promise<T>): Promise<T> {
+  for (;;) {
+    const s = roleSettings(role);
+    assertAiReady(s);
+    try {
+      return await run(s);
+    } catch (e) {
+      if (s.provider !== "anthropic" || !noAccess(e)) throw e;
+      const next = markUnavailable(s.model);
+      // Unchanged means the model was chosen by hand: say so instead of silently using another.
+      if (!next || roleSettings(role).model === s.model) throw e;
+      console.warn(`  this API key cannot use ${s.model}; using ${next} instead`);
+    }
+  }
 }
 
 /** Ask for JSON that matches a Zod schema; validated, with one repair attempt on providers without strict output. */
-export async function generateStructured<T extends z.ZodType>(opts: {
+export async function generateStructured<T extends z.ZodType>(opts: StructuredRequest<T>): Promise<z.infer<T>> {
+  return withModel(opts.role, (s) => (s.provider === "anthropic" ? anthropicStructured(s, opts) : openaiStructured(s, opts)));
+}
+
+export interface StructuredRequest<T extends z.ZodType> {
+  role: Role;
   schema: T;
   system: string;
   content: string | Part[];
   maxTokens: number;
   signal?: AbortSignal;
-}): Promise<z.infer<T>> {
-  const s = aiSettings();
-  assertAiReady(s);
-  return s.provider === "anthropic" ? anthropicStructured(s, opts) : openaiStructured(s, opts);
 }
 
 /** Model names the provider offers, for the Settings picker. */
@@ -154,7 +160,7 @@ export async function testConnection(s: AiSettings): Promise<{ ok: boolean; tool
     system: "You are a connection test. Call the tool exactly as asked.",
     messages: [{ role: "user", content: 'Call the "ping" tool with value "ok".' }],
     tools: [{ name: "ping", description: "Connection test.", schema: { type: "object", properties: { value: { type: "string" } }, required: ["value"] } }],
-    maxTokens: 200,
+    maxTokens: 2000,
   };
   const r = s.provider === "anthropic" ? await anthropicChat(s, req) : await openaiChat(s, req);
   const toolCalling = r.toolCalls.some((c) => c.name === "ping");
@@ -167,6 +173,28 @@ export async function testConnection(s: AiSettings): Promise<{ ok: boolean; tool
   };
 }
 
+/** Automatic mode: one tiny request to every model of the team, so a missing permission shows up before a run. */
+export async function testTeam(s: AiSettings): Promise<{ ok: boolean; toolCalling: boolean; message: string }> {
+  const models = [...new Set(Object.values(ROLE_INFO).map((r) => r.model))];
+  const results = await Promise.all(
+    models.map(async (model) => {
+      try {
+        return { model, ok: (await testConnection({ ...s, model })).toolCalling };
+      } catch (e) {
+        if (!noAccess(e)) throw e;
+        return { model, ok: false };
+      }
+    }),
+  );
+  const missing = results.filter((r) => !r.ok).map((r) => r.model);
+  if (missing.length === models.length) throw new Error("This key cannot use any of the Claude models QA Agent needs.");
+  return {
+    ok: true,
+    toolCalling: true,
+    message: missing.length ? `Connected. This key cannot use ${missing.join(", ")}; the next best model does that work.` : `Connected. All ${models.length} models of the team work; QA Agent picks the right one for each job.`,
+  };
+}
+
 // ---------- Anthropic ----------
 
 const anthropicClients = new Map<string, Anthropic>();
@@ -174,7 +202,7 @@ function anthropicClient(s: AiSettings): Anthropic {
   const key = `${s.apiKey}|${s.baseUrl}`;
   let c = anthropicClients.get(key);
   if (!c) {
-    c = new Anthropic({ apiKey: s.apiKey, ...(s.baseUrl ? { baseURL: s.baseUrl } : {}) });
+    c = new Anthropic({ apiKey: s.apiKey, maxRetries: 4, ...(s.baseUrl ? { baseURL: s.baseUrl } : {}) });
     anthropicClients.set(key, c);
   }
   return c;
@@ -185,12 +213,13 @@ type ABlock = Anthropic.Beta.BetaContentBlockParam;
 function anthropicParts(parts: string | Part[], vision: boolean): string | ABlock[] {
   if (typeof parts === "string") return parts;
   return parts.map((p): ABlock => {
-    if (p.type === "text") return { type: "text", text: p.text };
+    const cached = p.cache ? { cache_control: { type: "ephemeral" as const } } : {};
+    if (p.type === "text") return { type: "text", text: p.text, ...cached };
     if (p.type === "image") {
-      return vision ? { type: "image", source: { type: "base64", media_type: p.mediaType, data: p.data } } : { type: "text", text: "(image omitted: vision is off)" };
+      return vision ? { type: "image", source: { type: "base64", media_type: p.mediaType, data: p.data }, ...cached } : { type: "text", text: "(image omitted: vision is off)" };
     }
-    if (p.pdfBase64) return { type: "document", title: p.title, source: { type: "base64", media_type: "application/pdf", data: p.pdfBase64 } };
-    return { type: "document", title: p.title, source: { type: "text", media_type: "text/plain", data: p.text ?? "" } };
+    if (p.pdfBase64) return { type: "document", title: p.title, source: { type: "base64", media_type: "application/pdf", data: p.pdfBase64 }, ...cached };
+    return { type: "document", title: p.title, source: { type: "text", media_type: "text/plain", data: p.text ?? "" }, ...cached };
   });
 }
 
@@ -219,57 +248,206 @@ function anthropicMessages(messages: ChatMessage[], vision: boolean): Anthropic.
   });
 }
 
-const ANTHROPIC_EXTRAS = { betas: ["server-side-fallback-2026-07-01"] as Anthropic.Beta.AnthropicBeta[], fallbacks: "default" as const };
+/** Refusal fallback, for the models that have it. */
+const extras = (model: string) =>
+  supportsFallback(model) ? { betas: ["server-side-fallback-2026-07-01"] as Anthropic.Beta.AnthropicBeta[], fallbacks: "default" as const } : {};
+const effortOf = (s: AiSettings) => (supportsEffort(s.model) ? { effort: s.effort ?? ("medium" as const) } : {});
+/** Tools and system prompt are the same for every case: cached on their own so a new case starts from a cache hit. */
+const cachedSystem = (text: string) => [{ type: "text" as const, text, cache_control: { type: "ephemeral" as const } }];
+
+const usageOf = (u: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }): Usage => ({
+  input: u.input_tokens,
+  output: u.output_tokens,
+  cacheRead: u.cache_read_input_tokens ?? 0,
+  cacheWrite: u.cache_creation_input_tokens ?? 0,
+});
+
+/**
+ * The SDK retries a request that fails before the answer starts. A connection or overload error in the middle
+ * of a streamed answer is not covered by that, so start the whole request again (nothing was used from it yet).
+ */
+async function restartBrokenStream<T>(call: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call();
+    } catch (e) {
+      const broken = e instanceof Anthropic.APIConnectionError || (e instanceof Anthropic.APIError && !(e instanceof Anthropic.APIUserAbortError) && (e.status === undefined || e.status >= 500));
+      if (!broken || signal?.aborted || attempt >= 2) throw e;
+      await sleep(2000 * 2 ** attempt, signal);
+    }
+  }
+}
+
+/** Errors no retry or next test case can fix: wrong key, no access, no credit. */
+export const isFatalAiError = (e: unknown) =>
+  e instanceof Anthropic.AuthenticationError ||
+  e instanceof Anthropic.PermissionDeniedError ||
+  (e instanceof Anthropic.BadRequestError && /credit balance/i.test(e.message)) ||
+  [401, 402, 403].includes((e as { status?: number })?.status ?? 0);
 
 async function anthropicChat(s: AiSettings, req: ChatRequest): Promise<ChatResult> {
-  const stream = anthropicClient(s).beta.messages.stream(
-    {
+  const body = {
       model: s.model,
       max_tokens: Math.min(req.maxTokens, s.maxOutputTokens),
-      ...ANTHROPIC_EXTRAS,
-      cache_control: { type: "ephemeral" },
-      output_config: { effort: "high" },
-      system: req.system,
+      ...extras(s.model),
+      // The growing conversation; the fixed part has its own cache marker.
+      cache_control: { type: "ephemeral" as const },
+      ...(supportsEffort(s.model) ? { output_config: effortOf(s) } : {}),
+      system: cachedSystem(req.system),
       tools: req.tools?.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema as Anthropic.Beta.BetaTool["input_schema"] })),
       messages: anthropicMessages(req.messages, s.vision),
-    },
-    { signal: req.signal },
-  );
-  const r = await stream.finalMessage();
+  };
+  const r = await restartBrokenStream(() => anthropicClient(s).beta.messages.stream(body, { signal: req.signal }).finalMessage(), req.signal);
   return {
     text: r.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim(),
     toolCalls: r.content.flatMap((b) => (b.type === "tool_use" ? [{ id: b.id, name: b.name, input: b.input }] : [])),
     stop: r.stop_reason === "refusal" ? "refusal" : r.stop_reason === "max_tokens" ? "max_tokens" : r.stop_reason === "tool_use" ? "tool_use" : "end",
-    usage: {
-      input: r.usage.input_tokens,
-      output: r.usage.output_tokens,
-      cacheRead: r.usage.cache_read_input_tokens ?? 0,
-      cacheWrite: r.usage.cache_creation_input_tokens ?? 0,
-    },
+    usage: usageOf(r.usage),
     raw: r.content,
   };
 }
 
-async function anthropicStructured<T extends z.ZodType>(
+async function anthropicStructured<T extends z.ZodType>(s: AiSettings, opts: StructuredRequest<T>): Promise<z.infer<T>> {
+  const body = {
+    model: s.model,
+    max_tokens: Math.min(opts.maxTokens, s.maxOutputTokens),
+    ...extras(s.model),
+    output_config: { ...effortOf(s), format: betaZodOutputFormat(opts.schema) },
+    system: opts.system,
+    messages: [{ role: "user" as const, content: anthropicParts(opts.content, s.vision) }],
+  };
+  // An answer that misses the schema is discarded; asking once more usually works.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const started = Date.now();
+    let usage: Usage | undefined;
+    let stop = "";
+    try {
+      const message = await restartBrokenStream(() => {
+        const stream = anthropicClient(s).beta.messages.stream(body, { signal: opts.signal });
+        // Read usage from the stream, so an answer that fails to parse is still counted.
+        stream.on("streamEvent", (_e, snapshot) => {
+          usage = usageOf(snapshot.usage);
+          stop = snapshot.stop_reason ?? stop;
+        });
+        return stream.finalMessage();
+      }, opts.signal);
+      if (message.stop_reason === "refusal") throw new Error("The model declined this request.");
+      if (message.stop_reason === "max_tokens") throw new Error("The answer was too long to finish; narrow the input or split the documents.");
+      if ((message.stop_reason as string) !== "schema_enforcement_failed" && message.parsed_output) return message.parsed_output as z.infer<T>;
+    } catch (e) {
+      if (stop === "max_tokens") throw new Error("The answer was too long to finish; narrow the input or split the documents.");
+      // Anything but the SDK failing to parse the answer is a real error.
+      if (!(e instanceof Anthropic.AnthropicError) || e instanceof Anthropic.APIError) throw e;
+    } finally {
+      if (usage) recordCall({ role: opts.role, model: s.model, usage, ms: Date.now() - started, stop });
+    }
+  }
+  throw new Error("The model's answer did not match the expected format.");
+}
+
+// ---------- Batches (half price, for work nobody is waiting on) ----------
+
+export interface BatchItem {
+  id: string;
+  content: string | Part[];
+}
+export type BatchAnswer<T> = { ok: true; data: T } | { ok: false; error: string };
+
+const batchDir = () => path.join(process.env.QA_DATA_DIR ? path.resolve(process.env.QA_DATA_DIR) : process.cwd(), ".qa", "batches");
+
+/**
+ * Ask many independent questions through the Message Batches API. The batch id is saved on disk under a hash
+ * of the questions, so running the same work again after a crash collects the batch already paid for instead of
+ * sending it twice. Items the batch did not answer in time are asked live. Other providers run live.
+ */
+export async function generateStructuredBatch<T extends z.ZodType>(
+  opts: Omit<StructuredRequest<T>, "content"> & { items: BatchItem[]; maxWaitMs?: number; pollMs?: number; onStatus?: (text: string) => void },
+): Promise<Map<string, BatchAnswer<z.infer<T>>>> {
+  const s = roleSettings(opts.role);
+  assertAiReady(s);
+  const answers = new Map<string, BatchAnswer<z.infer<T>>>();
+  if (s.provider === "anthropic" && opts.items.length) {
+    try {
+      await runBatch(s, opts, answers);
+    } catch (e) {
+      if (opts.signal?.aborted || isFatalAiError(e)) throw e;
+      opts.onStatus?.(`The batch failed (${(e as Error).message.split("\n")[0]}); asking directly instead.`);
+    }
+  }
+  for (const item of opts.items) {
+    if (answers.get(item.id)?.ok) continue;
+    if (opts.signal?.aborted) break;
+    try {
+      answers.set(item.id, { ok: true, data: await generateStructured({ ...opts, content: item.content }) });
+    } catch (e) {
+      if (isFatalAiError(e)) throw e;
+      answers.set(item.id, { ok: false, error: (e as Error).message });
+    }
+  }
+  return answers;
+}
+
+async function runBatch<T extends z.ZodType>(
   s: AiSettings,
-  opts: { schema: T; system: string; content: string | Part[]; maxTokens: number; signal?: AbortSignal },
-): Promise<z.infer<T>> {
-  const stream = anthropicClient(s).beta.messages.stream(
-    {
+  opts: Omit<StructuredRequest<T>, "content"> & { items: BatchItem[]; maxWaitMs?: number; pollMs?: number; onStatus?: (text: string) => void },
+  answers: Map<string, BatchAnswer<z.infer<T>>>,
+) {
+  const api = anthropicClient(s).messages.batches;
+  const { type, schema } = zodOutputFormat(opts.schema);
+  const requests = opts.items.map((item, i) => ({
+    custom_id: `item-${i}`,
+    params: {
       model: s.model,
       max_tokens: Math.min(opts.maxTokens, s.maxOutputTokens),
-      ...ANTHROPIC_EXTRAS,
-      output_config: { effort: "high", format: betaZodOutputFormat(opts.schema) },
-      system: opts.system,
-      messages: [{ role: "user", content: anthropicParts(opts.content, s.vision) }],
+      output_config: { ...effortOf(s), format: { type, schema } },
+      system: cachedSystem(opts.system),
+      messages: [{ role: "user" as const, content: anthropicParts(item.content, s.vision) as string | Anthropic.ContentBlockParam[] }],
     },
-    { signal: opts.signal },
-  );
-  const message = await stream.finalMessage();
-  if (message.stop_reason === "refusal") throw new Error("The model declined this request.");
-  if (message.stop_reason === "max_tokens") throw new Error("The answer was too long to finish; narrow the input or split the documents.");
-  if (!message.parsed_output) throw new Error("The model's answer did not match the expected format.");
-  return message.parsed_output as z.infer<T>;
+  }));
+  const hash = crypto.createHash("sha256").update(JSON.stringify(requests)).digest("hex").slice(0, 24);
+  const file = path.join(batchDir(), `${hash}.json`);
+  await fs.mkdir(batchDir(), { recursive: true });
+
+  let id = await fs.readFile(file, "utf8").then((t) => JSON.parse(t).id as string, () => undefined);
+  let batch = id ? await api.retrieve(id).catch(() => undefined) : undefined;
+  if (batch && !batch.cancel_initiated_at) opts.onStatus?.(`Picking up batch ${batch.id}, sent earlier.`);
+  else {
+    batch = await api.create({ requests });
+    await fs.writeFile(file, JSON.stringify({ id: batch.id, role: opts.role, items: opts.items.length, at: new Date().toISOString() }));
+    opts.onStatus?.(`Sent ${requests.length} request(s) as a half-price batch (${batch.id}).`);
+  }
+  id = batch.id;
+
+  const deadline = Date.now() + (opts.maxWaitMs ?? (Number(process.env.QA_BATCH_MAX_WAIT_MIN) || 60) * 60_000);
+  while (batch.processing_status !== "ended") {
+    if (Date.now() > deadline && !batch.cancel_initiated_at) {
+      opts.onStatus?.("The batch is taking too long; cancelling it and asking the rest directly.");
+      batch = await api.cancel(id);
+      continue;
+    }
+    // If the run is stopped here the batch keeps going and is picked up next time.
+    await sleep(opts.pollMs ?? 20_000, opts.signal);
+    batch = await api.retrieve(id);
+  }
+
+  for await (const r of await api.results(id)) {
+    const item = opts.items[Number(r.custom_id.slice(5))];
+    if (!item) continue;
+    if (r.result.type !== "succeeded") {
+      answers.set(item.id, { ok: false, error: `batch item ${r.result.type}` });
+      continue;
+    }
+    const m = r.result.message;
+    recordCall({ role: opts.role, model: s.model, usage: usageOf(m.usage), batch: true, ms: 0, stop: m.stop_reason ?? "" });
+    try {
+      if (m.stop_reason !== "end_turn") throw new Error(`stopped: ${m.stop_reason}`);
+      const text = m.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+      answers.set(item.id, { ok: true, data: opts.schema.parse(JSON.parse(text)) as z.infer<T> });
+    } catch (e) {
+      answers.set(item.id, { ok: false, error: (e as Error).message.slice(0, 200) });
+    }
+  }
+  await fs.rm(file, { force: true });
 }
 
 // ---------- OpenAI-compatible ----------
@@ -351,11 +529,17 @@ async function openaiMessages(system: string, messages: ChatMessage[], vision: b
 const RETRY_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => {
+    // An already stopped signal never fires "abort" again.
+    if (signal?.aborted) return reject(new Error("Stopped."));
+    const stop = () => {
       clearTimeout(t);
       reject(new Error("Stopped."));
-    });
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", stop, { once: true });
   });
 
 /** POST with retries for rate limits and busy servers, which are common on free tiers. */
@@ -396,7 +580,7 @@ async function openaiChat(s: AiSettings, req: ChatRequest): Promise<ChatResult> 
   }
   const r = (await post(s, body, req.signal)) as {
     choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] }; finish_reason?: string }[];
-    usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
+    usage?: OAUsage;
     error?: { message?: string };
   };
   if (r.error) throw new Error(`AI provider error: ${r.error.message}`);
@@ -416,12 +600,7 @@ async function openaiChat(s: AiSettings, req: ChatRequest): Promise<ChatResult> 
     text: stripThinking(msg.content ?? ""),
     toolCalls,
     stop: finish === "length" ? "max_tokens" : finish === "content_filter" ? "refusal" : toolCalls.length ? "tool_use" : "end",
-    usage: {
-      input: r.usage?.prompt_tokens ?? 0,
-      output: r.usage?.completion_tokens ?? 0,
-      cacheRead: r.usage?.prompt_tokens_details?.cached_tokens ?? 0,
-      cacheWrite: 0,
-    },
+    usage: openaiUsage(r.usage),
   };
 }
 
@@ -436,10 +615,19 @@ function extractJson(text: string): unknown {
   return JSON.parse(t.slice(start, end + 1));
 }
 
-async function openaiStructured<T extends z.ZodType>(
-  s: AiSettings,
-  opts: { schema: T; system: string; content: string | Part[]; maxTokens: number; signal?: AbortSignal },
-): Promise<z.infer<T>> {
+interface OAUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+}
+/** prompt_tokens includes the cached ones; they are counted separately here, as Claude reports them. */
+const openaiUsage = (u?: OAUsage): Usage => {
+  const cacheRead = u?.prompt_tokens_details?.cached_tokens ?? 0;
+  return { input: Math.max(0, (u?.prompt_tokens ?? 0) - cacheRead), output: u?.completion_tokens ?? 0, cacheRead, cacheWrite: 0 };
+};
+
+async function openaiStructured<T extends z.ZodType>(s: AiSettings, opts: StructuredRequest<T>): Promise<z.infer<T>> {
+  const count = (u?: OAUsage) => recordCall({ role: opts.role, model: s.model, usage: openaiUsage(u), ms: 0, stop: "" });
   const { $schema: _, ...schema } = z.toJSONSchema(opts.schema) as Record<string, unknown>;
   const system = `${opts.system}\n\nReply with one JSON object only (no prose, no code fences) that matches this JSON Schema:\n${JSON.stringify(schema)}`;
   const messages = await openaiMessages(system, [{ role: "user", content: opts.content }], s.vision);
@@ -451,7 +639,9 @@ async function openaiStructured<T extends z.ZodType>(
     try {
       const r = (await post(s, { model: s.model, max_tokens: Math.min(opts.maxTokens, s.maxOutputTokens), messages, ...(formats[mode] ? { response_format: formats[mode] } : {}) }, opts.signal)) as {
         choices?: { message?: { content?: string }; finish_reason?: string }[];
+        usage?: OAUsage;
       };
+      count(r.usage);
       if (r.choices?.[0]?.finish_reason === "length") throw new Error("The answer was too long to finish; raise AI_MAX_OUTPUT_TOKENS, narrow the input, or use a model with a larger output limit.");
       answer = r.choices?.[0]?.message?.content ?? "";
       jsonModes.set(key, mode);
@@ -484,7 +674,8 @@ async function openaiStructured<T extends z.ZodType>(
       messages: [...messages, { role: "assistant", content: answer }, { role: "user", content: `That reply was not valid for the schema: ${first.error}\nReply again with the corrected JSON object only.` }],
     },
     opts.signal,
-  )) as { choices?: { message?: { content?: string } }[] };
+  )) as { choices?: { message?: { content?: string } }[]; usage?: OAUsage };
+  count(r.usage);
   const second = check(r.choices?.[0]?.message?.content ?? "");
   if (second.ok) return second.data;
   throw new Error(`The model's answer did not match the expected format (${second.error.slice(0, 200)}). Try a larger or stronger model.`);

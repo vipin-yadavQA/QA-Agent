@@ -68,7 +68,7 @@ If the `READY` line says `HEADLESS`, stop and start again without `--headless`.
 | `B start --panel <portal> --run <runDir> [--allow "Approve,Reject"] [--no-login] [--port 9333]` | Opens the visible Chrome window, logs in with the portal's `.env.<portal>` login (the QA Agent's own `login()`), and keeps it open. Everything for the report is written to `<runDir>`. **Run it with `run_in_background: true`**, then read its output for the `READY` line. |
 | `B case --n <N> --title "TC_xxx: title" [--restart]` | **Required before each case's first step.** Starts that case's step log (`timeline/NN.jsonl`). N = 1, 2, 3 ... in run order. Calling it again for a case that already has steps **resumes** it (new steps are added). `--restart` discards that case's steps and screenshots to redo it from scratch |
 | `B status` | Session, run folder, current case, allowed actions |
-| `B snapshot` | Page state: URL, title, errors since the last action, scroll hints, accessibility tree. Not logged as a step |
+| `B snapshot` | Page state: URL, title, errors since the last action, scroll hints, and the **full** accessibility tree. Not logged as a step |
 | `B navigate --path /orders?status=pending --why "..."` | Open a path on the portal (off-host URLs are refused) |
 | `B click --by role --role button --name "Save" --why "..."` | Click. `--by` is `role`, `label`, `placeholder`, `text` or `testId` |
 | `B fill --by label --name "Email" --value "qa@example.com" --why "..."` | Clear a field and type |
@@ -88,6 +88,9 @@ one-sentence reason as a "Thinking" line before it. **Always pass `--why`**: the
 one sentence before each action, and the report shows it. You don't write the timeline yourself.
 
 Every action prints `OK`, `ERROR` (exit 1) or `REFUSED` (exit 2, a safety rule), followed by the page state.
+To keep the conversation small, an action that stays on the same page prints only the tree lines that changed
+(`-` removed, `+` added); everything else is as last printed. Use `snapshot` (or add `--full`) when you need the
+whole tree, for example before counting items.
 Locators follow the QA Agent's choice: always a **visible** match, first one. Prefer `role` plus the
 accessible name exactly as shown in the accessibility tree.
 
@@ -112,8 +115,8 @@ For each approved case, numbered N = 1, 2, 3 ... in run order:
    comparisons and list them in `extraEvidence`.
 7. Before counting, comparing totals or saying something is missing, scroll the list to the bottom.
 8. Always finish with `B screenshot --label "final state" --viewport`.
-9. Add the case's result to `results.json` straight away, as the QA Agent does, so a crash never loses
-   finished cases: `case` (= N), title, steps, expected, status, actual, dataUsed, and **detailed**
+9. Write the case's result to `<runDir>/results/NN.json` straight away, so a crash never loses finished
+   cases (`merge-results.ts` builds `results.json` from these files): `case` (= N), title, steps, expected, status, actual, dataUsed, and **detailed**
    discrepancies (see bug-reporting.md). Steps, screenshots and errors come from the log automatically.
 
 **Refresh and back-button cases:** refresh with `B navigate --path <current path>`, and go back with

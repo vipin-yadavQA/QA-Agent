@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import mammoth from "mammoth";
+import { recallReviewed } from "./memory.js";
 import { z } from "zod";
-import { aiSettings, assertAiReady, generateStructured, modelLabel, type ImageType, type Part } from "./ai.js";
+import { aiSettings, assertAiReady, generateStructured, roleSettings, type ImageType, type Part } from "./ai.js";
 import { config, usePanel, type Panel } from "./config.js";
 import { explore } from "./explore.js";
 import { isLegacySpreadsheet, isSpreadsheet, readSpreadsheet, sheetsToText } from "./spreadsheet.js";
@@ -193,19 +194,24 @@ export async function generateSuite(input: GenerateInput, log: (msg: string) => 
     log(`Captured ${exploration.pages.length} live page(s).`);
   }
 
+  // Bugs the QA engineer confirmed before, so the new suite checks them again. Empty when the memory is not running.
+  const known = await recallReviewed(`${input.module} ${input.about}`, { panel: input.panel, module: input.module.trim(), confirmedOnly: true, limit: 15, minScore: 0 });
+  if (known.length) log(`Remembered ${known.length} confirmed bug(s) from earlier runs of this module.`);
+
   const intro = `Panel: ${input.panel}
 Module: ${input.module.trim()}
 About the module (from the QA engineer):
 ${input.about.trim() || "(not given)"}
-
+${known.length ? `\nBugs confirmed in earlier runs. Include a regression case for each one that this module's documents still cover; the documents decide what is expected:\n${known.map((k) => `- ${k.title}`).join("\n")}\n` : ""}
 ${blocks.length ? "Module documents and design screenshots follow." : "No documents were uploaded."}`;
   const outro = live
     ? `Accessibility snapshots of the live app (for control names; the documents are the source of truth):\n${live}\n\nDesign the test suite now.`
     : "Design the test suite now.";
 
-  const model = modelLabel();
+  const model = roleSettings("designer").model;
   log(`Writing test cases with ${model} (this can take a minute or two)…`);
   const parsed = await generateStructured({
+    role: "designer",
     schema: GeneratedSuite,
     system: SYSTEM,
     content: [{ type: "text", text: intro }, ...blocks, { type: "text", text: outro }],

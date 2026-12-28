@@ -33,6 +33,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { rememberReviewed } from "../../../../src/memory.js";
+import { reviewedFindings } from "./reviewed.js";
 
 interface Disc { title?: string; severity?: string; details?: string; [k: string]: unknown }
 interface Res { core?: boolean; case?: number; title?: string; status?: string; actual?: string; discrepancies?: Disc[]; [k: string]: unknown }
@@ -50,7 +52,7 @@ function findDecisions(dir: string, run: string, given?: string): string {
   return hits[0];
 }
 
-function main() {
+async function main() {
   const dir = process.argv[2];
   if (!dir || !fs.existsSync(dir)) throw new Error("Usage: apply-review.ts <runDir> [decisions.json]");
   const run = path.basename(path.resolve(dir));
@@ -122,5 +124,9 @@ function main() {
   const script = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "write-report.ts");
   const res = spawnSync(`npx tsx "${script}" "${dir}"`, { stdio: "inherit", shell: true });
   if (res.status !== 0) throw new Error("write-report.ts failed");
+
+  // Last, and optional: remember the decisions for the next review of this module.
+  const n = await rememberReviewed(reviewedFindings(dir));
+  if (n) console.log(`  memory: ${n} reviewed finding(s) stored on this computer`);
 }
-main();
+await main();

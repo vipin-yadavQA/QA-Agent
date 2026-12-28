@@ -3,6 +3,8 @@ import path from "node:path";
 import { chromium } from "@playwright/test";
 import { config } from "./config.js";
 import type { RecordResult } from "./execute.js";
+import type { ModelUsage } from "./ledger.js";
+import type { Role } from "./models.js";
 
 export interface ActionLog {
   tool: string;
@@ -38,6 +40,16 @@ export interface TestResult extends RecordResult {
   durationMs: number;
   /** Everything the agent thought and did, in order (missing in reports from older versions). */
   timeline?: TimelineEntry[];
+  /** Which tester ran it, and what the supervisor or auditor thought of the result. */
+  tester?: Role;
+  review?: {
+    by: "supervisor" | "auditor" | "rule";
+    verdict: "supported" | "doubtful" | "retest";
+    reason: string;
+    retestedBy?: Role;
+    firstStatus?: RecordResult["status"];
+    firstActual?: string;
+  };
 }
 
 export interface RunUsage {
@@ -58,6 +70,10 @@ export interface RunReport {
   startedAt: string;
   finishedAt: string;
   usage: RunUsage;
+  /** Tokens and cost per agent role and model. */
+  usageByModel?: ModelUsage[];
+  /** Total in USD; missing when a model's price is unknown. */
+  costUsd?: number;
   results: TestResult[];
   /** What the tester was asked to do, as entered. */
   inputs?: { about?: string; instructions?: string; testData?: string; allowedActions?: string[] };
@@ -214,6 +230,7 @@ function toHtml(report: RunReport, opts: HtmlOptions = {}): string {
           <div><h4>Steps</h4><ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></div>
           <div><h4>Expected</h4><p>${esc(r.expected)}</p><h4>Actual</h4><p>${esc(r.actual)}</p></div>
         </div>
+        ${share || !r.review ? "" : `<p class="muted small">${esc(r.review.by === "rule" ? "Automatic check" : `Checked by the ${r.review.by}`)}: <strong>${esc(r.review.verdict)}</strong>. ${esc(r.review.reason)}${r.review.retestedBy ? ` Retested by the ${esc(r.review.retestedBy)} tester (first run: ${esc(r.review.firstStatus)}).` : ""}</p>`}
         ${issues ? `<h4>Discrepancies</h4><ul class="issues">${issues}</ul>` : ""}
         ${r.signals.length ? `<details ${share ? "open" : ""}><summary>Console / network errors (${r.signals.length})</summary><ul>${r.signals.map((s) => `<li><code>${esc(s)}</code></li>`).join("")}</ul></details>` : ""}
         ${timeline ? `<details open class="timeline"><summary>Step-by-step log (${r.timeline!.length} entries)</summary><div class="table-wrap"><table>
@@ -286,7 +303,7 @@ ${discrepancies.length ? `<div class="table-wrap"><table><thead><tr><th>Severity
 ${tests}
 ${report.events?.length ? `<h2>Run log</h2><ol class="log">${report.events.map((e) => `<li><span class="muted">${esc(clock(e.at))}</span> ${esc(e.text)}</li>`).join("")}</ol>` : ""}
 <footer>Tested by QA Agent (AI tester, ${esc(report.model)}) on ${esc(longDate(report.startedAt))}. Findings come from an AI tester; confirm each one before filing a bug.${
-    share ? "" : `<br>Tokens: ${report.usage.input.toLocaleString()} input, ${report.usage.cacheRead.toLocaleString()} cache read, ${report.usage.cacheWrite.toLocaleString()} cache write, ${report.usage.output.toLocaleString()} output.`
+    share ? "" : `<br>Tokens: ${report.usage.input.toLocaleString()} input, ${report.usage.cacheRead.toLocaleString()} cache read, ${report.usage.cacheWrite.toLocaleString()} cache write, ${report.usage.output.toLocaleString()} output.${report.costUsd === undefined ? "" : ` Estimated AI cost: $${report.costUsd.toFixed(2)}.`}${(report.usageByModel ?? []).map((m) => `<br>${esc(m.role)}: ${esc(m.model)}, ${m.calls} call(s), $${m.usd.toFixed(3)}`).join("")}`
   }</footer>
 </main>
 ${share ? `<div id="lb" hidden><img alt=""></div>
@@ -355,7 +372,10 @@ export async function exportShareable(outDir: string): Promise<{ html: string; p
 
 /** Write report.html, discrepancies.csv and results.json into outDir, plus the shareable PDF and HTML; returns the HTML path. */
 export async function writeReport(outDir: string, report: RunReport, opts: { shareable?: boolean } = {}): Promise<string> {
-  await fs.writeFile(path.join(outDir, "results.json"), JSON.stringify(report, null, 2));
+  // Written aside and renamed, so a crash mid-write cannot leave a half file in place of the last good one.
+  const results = path.join(outDir, "results.json");
+  await fs.writeFile(`${results}.tmp`, JSON.stringify(report, null, 2));
+  await fs.rename(`${results}.tmp`, results);
   await fs.writeFile(path.join(outDir, "discrepancies.csv"), toCsv(report));
   const html = path.join(outDir, "report.html");
   await fs.writeFile(html, toHtml(report));

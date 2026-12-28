@@ -5,7 +5,10 @@ import { codegen } from "./codegen.js";
 import { config, parsePanel, usePanel, type Panel } from "./config.js";
 import { execute } from "./execute.js";
 import { explore, loadExploration } from "./explore.js";
-import { generatePlan, loadFeature, loadPlan, type Feature } from "./generate.js";
+import { generatePlan, generatePlansBatch, loadFeature, loadPlan, type Feature } from "./generate.js";
+import { Meter, readLedger, withMeter } from "./ledger.js";
+import { ROLES } from "./models.js";
+import { roleSettings } from "./ai.js";
 
 const USAGE = `Usage: npm run qa -- <command> [--feature <file>]
 
@@ -16,12 +19,16 @@ Commands:
   all        explore + generate (then review the plan and run codegen or execute)
   execute    Manual testing: an AI tester runs the approved tests in a real browser
              and writes a discrepancy report -> .qa/reports/
+  cost       What the AI calls of a month cost, per role, model and run (from .qa/usage/)
+  team       Which model does which job with the current settings
 
 Options:
   -f, --feature <file>   Feature YAML (default: every file in features/)
   -p, --panel <name>     admin | buyer | supplier: which .env.<panel> to use
                          (default: the feature's "panel:", else PANEL, else admin)
       --all-tests        execute: run every test in the plan, not only approved ones
+      --batch            generate: write all features' plans as one half-price batch (can take up to an hour)
+      --month <YYYY-MM>  cost: another month than this one
   -h, --help             Show this help`;
 
 async function featureFiles(arg?: string): Promise<string[]> {
@@ -63,12 +70,39 @@ async function run(command: string, feature: Feature, opts: { allTests?: boolean
   }
 }
 
+function showCost(month?: string) {
+  const entries = readLedger(month);
+  if (!entries.length) return console.log("No AI calls recorded for that month.");
+  const group = (key: (e: (typeof entries)[number]) => string) => {
+    const rows = new Map<string, { calls: number; uncachedInput: number; cacheRead: number; cacheWrite: number; output: number; usd: number; unpriced: number }>();
+    for (const e of entries) {
+      const r = rows.get(key(e)) ?? { calls: 0, uncachedInput: 0, cacheRead: 0, cacheWrite: 0, output: 0, usd: 0, unpriced: 0 };
+      r.calls++;
+      r.uncachedInput += e.input;
+      r.cacheRead += e.cacheRead;
+      r.cacheWrite += e.cacheWrite;
+      r.output += e.output;
+      r.usd += e.usd ?? 0;
+      if (e.usd === null) r.unpriced++;
+      rows.set(key(e), r);
+    }
+    return Object.fromEntries([...rows].sort(([, a], [, b]) => b.usd - a.usd).slice(0, 20).map(([k, r]) => [k, { ...r, usd: Number(r.usd.toFixed(4)) }]));
+  };
+  console.log("By role and model:");
+  console.table(group((e) => `${e.role} · ${e.model}${e.batch ? " (batch)" : ""}`));
+  console.log("By run (most expensive first):");
+  console.table(group((e) => e.run || "(outside a run)"));
+  console.log(`Total: $${entries.reduce((n, e) => n + (e.usd ?? 0), 0).toFixed(2)} (estimate from list prices; the provider's invoice is what counts)`);
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       feature: { type: "string", short: "f" },
       "all-tests": { type: "boolean" },
+      batch: { type: "boolean" },
+      month: { type: "string" },
       panel: { type: "string", short: "p" },
       help: { type: "boolean", short: "h" },
     },
@@ -77,6 +111,20 @@ async function main() {
   const command = positionals[0];
   if (values.help || !command) {
     console.log(USAGE);
+    return;
+  }
+
+  if (command === "cost") return showCost(values.month);
+  if (command === "team") {
+    console.table(ROLES.map((role) => ({ role, model: roleSettings(role).model, effort: roleSettings(role).effort, provider: roleSettings(role).provider })));
+    return;
+  }
+  if (values.batch) {
+    if (command !== "generate") throw new Error("--batch works with the generate command only: browser runs need an answer after every step.");
+    const features = await Promise.all((await featureFiles(values.feature)).map(loadFeature));
+    const jobs = await Promise.all(features.map(async (feature) => ({ feature, exploration: await loadExploration(feature.name) })));
+    await withMeter(new Meter("generate-batch"), () => generatePlansBatch(jobs));
+    console.log('\nReview .qa/plans/*.json (or the .csv copy) and set "approved": true on tests to keep.');
     return;
   }
 

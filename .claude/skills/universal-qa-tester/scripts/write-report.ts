@@ -116,7 +116,7 @@ async function main() {
     // Steps logged automatically by browser.ts for this case.
     // Results written before the case number was kept have no "case" but carry their timeline: never guess their
     // step log from the list position (a subset run numbers cases by TC id, so position N is another case's log).
-    const known = typeof r.case === "number" || (!legacy && !r.timeline?.length);
+    const known = (typeof r.case === "number" && !(r as { caseGuessed?: boolean }).caseGuessed) || (!legacy && !r.timeline?.length);
     const caseN = r.case ?? i + 1;
     const entries = known ? readTimeline(outDir, caseN) : [];
     // Discrepancy cards read pages and reproduction steps from the log; an old result's embedded timeline serves.
@@ -188,6 +188,8 @@ async function main() {
     startedAt: raw.startedAt ?? allTimes[0] ?? now,
     finishedAt: raw.finishedAt ?? allTimes[allTimes.length - 1] ?? now,
     usage: raw.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    usageByModel: raw.usageByModel,
+    costUsd: raw.costUsd,
     results,
     inputs: raw.inputs,
     documents: raw.documents,

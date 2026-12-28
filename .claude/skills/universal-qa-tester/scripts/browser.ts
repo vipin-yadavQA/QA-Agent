@@ -24,7 +24,8 @@ import { parseArgs } from "node:util";
 import { chromium, type Browser, type Locator, type Page } from "@playwright/test";
 import { assertSafeHost, config, hasLogin, isBlockedAction, parsePanel, usePanel, type Panel } from "../../../../src/config.js";
 import { login } from "../../../../src/explore.js";
-import { messageBoxLabel, scroll, scrollHints } from "../../../../src/execute.js";
+import { messageBoxLabel, scroll, scrollHints } from "../../../../src/page-tools.js";
+import { renderTree, type PageView } from "../../../../src/page-diff.js";
 
 if (!fs.existsSync(path.join(process.cwd(), "src", "config.ts"))) {
   console.error("ERROR: run this from the QA Agent project root (the folder with src/config.ts).");
@@ -52,6 +53,8 @@ const isAllowedName = (name: string, allowed: string[]) => allowed.some((a) => a
 const stateDir = path.join(config.paths.data, ".qa", "skill-runs", ".browser");
 const sessionFile = path.join(stateDir, "session.json");
 const signalsFile = path.join(stateDir, "signals.log");
+/** The page as last printed, so the next command can print only what changed. */
+const viewFile = path.join(stateDir, "view.json");
 
 interface Session {
   panel: Panel;
@@ -97,6 +100,7 @@ const { values: opt, positionals } = parseArgs({
     out: { type: "string" },
     viewport: { type: "boolean" },
     restart: { type: "boolean" },
+    full: { type: "boolean" },
   },
 });
 
@@ -208,9 +212,16 @@ function drainSignals(): string[] {
 }
 
 /** Page state in the same format the QA Agent's tester reads after every action. */
-async function observe(page: Page, issues: string[]): Promise<string> {
-  let aria = await page.locator("body").ariaSnapshot().catch((e: Error) => `(snapshot failed: ${e.message})`);
-  if (aria.length > MAX_SNAPSHOT_CHARS) aria = `${aria.slice(0, MAX_SNAPSHOT_CHARS)}\n... (accessibility tree truncated at ${MAX_SNAPSHOT_CHARS} characters)`;
+async function observe(page: Page, issues: string[], full = Boolean(opt.full)): Promise<string> {
+  const aria = await page.locator("body").ariaSnapshot().catch((e: Error) => `(snapshot failed: ${e.message})`);
+  let prev: PageView | undefined;
+  try {
+    prev = JSON.parse(fs.readFileSync(viewFile, "utf8"));
+  } catch {
+    // nothing printed yet in this case
+  }
+  const tree = renderTree(prev, page.url(), aria, { full, maxChars: MAX_SNAPSHOT_CHARS });
+  fs.writeFileSync(viewFile, JSON.stringify(tree.view));
   const more = await scrollHints(page);
   return [
     `URL: ${page.url()}`,
@@ -223,7 +234,7 @@ async function observe(page: Page, issues: string[]): Promise<string> {
             "Before counting or comparing a list, scroll it to the bottom with the scroll command.",
         ]
       : []),
-    `Accessibility tree:\n${aria}`,
+    tree.text,
   ].join("\n");
 }
 
@@ -325,7 +336,7 @@ async function start() {
   await settle(page);
   console.log(`READY ${panel} panel at ${config.baseUrl} (${opt["no-login"] ? "not logged in" : `logged in as ${config.login.username}`}), ${headless ? "HEADLESS (no window)" : "VISIBLE browser window"}, debugging port ${port}, pid ${process.pid}`);
   console.log(`RUN FOLDER ${runDir}`);
-  console.log(await observe(page, drainSignals()));
+  console.log(await observe(page, drainSignals(), true));
 
   const cleanup = () => {
     try {
@@ -351,6 +362,8 @@ async function startCase() {
   if (!Number.isInteger(n) || n < 1) throw new Error('case needs --n <number>, 1 for the first case run, e.g. case --n 1 --title "TC_001: ..."');
   s.caseN = n;
   saveSession(s);
+  // A new case may be run by a tester that has not seen the page yet: start it with a full view.
+  fs.rmSync(viewFile, { force: true });
   const hasLog = fs.existsSync(timelineFile(s)) && fs.statSync(timelineFile(s)).size > 0;
   if (hasLog && opt.restart) {
     // Redo the case from scratch: its step log, step screenshots and evidence screenshots are discarded.
@@ -544,7 +557,7 @@ async function act(): Promise<number> {
     }
     console.log(`OK ${command}`);
     if (note) console.log(note);
-    console.log(await observe(current, issues));
+    console.log(await observe(current, issues, command === "snapshot" || Boolean(opt.full)));
     return 0;
   } catch (e) {
     const refused = e instanceof Refused;

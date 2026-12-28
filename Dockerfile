@@ -11,6 +11,8 @@ COPY tsconfig.json ./
 COPY src ./src
 COPY ui ./ui
 COPY features ./features
+# The review of findings uses the same scripts as the Claude Code tester.
+COPY .claude/skills/universal-qa-tester/scripts ./.claude/skills/universal-qa-tester/scripts
 
 ENV QA_DATA_DIR=/data \
     SHOW_BROWSER=false \

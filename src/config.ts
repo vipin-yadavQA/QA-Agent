@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
-import { aiSettings } from "./ai.js";
+import { aiSettings } from "./ai-settings.js";
 
 const root = process.cwd();
 /**

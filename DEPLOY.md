@@ -5,7 +5,7 @@ company: you pick the AI provider in the app.
 
 ## 1. Choose an AI provider
 
-Open QA Agent → **AI provider** (top right; admin only) → pick a provider → paste the key →
+Open QA Agent → **Settings > AI provider** (admin only) → pick a provider → paste the key →
 **Load models** → pick a model → **Test connection** → **Save**. It applies immediately.
 
 | Provider | Cost | Notes |

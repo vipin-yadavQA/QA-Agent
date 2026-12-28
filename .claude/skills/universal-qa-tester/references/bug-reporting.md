@@ -39,7 +39,9 @@ supplier, so don't assume the buyer must approve it.
 
 ## results.json: `<runDir>/results.json`
 
-Add each case as soon as it finishes. **Steps, step screenshots, evidence screenshots and console/network
+Testers write one file per case, `<runDir>/results/NN.json`, holding one entry of the `results` list below.
+The supervisor writes the run details (every field except `results`, plus `"planned": <number of cases>`) once to
+`<runDir>/run.json`, and `scripts/merge-results.ts <runDir>` builds `results.json` from both. **Steps, step screenshots, evidence screenshots and console/network
 errors are taken from the browser log automatically**, so you only write what you judged.
 
 ```json
