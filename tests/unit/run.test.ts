@@ -10,11 +10,12 @@ let script: (body: any, n: number) => Answer = () => ({ text: "" });
 const claude = await fakeClaude((b, n) => script(b, n));
 const portal = await fakePortal();
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "qa-agent-test-"));
-fs.writeFileSync(path.join(data, ".env.buyer"), `BASE_URL=${portal.url}\nALLOWED_HOSTS=127.0.0.1\nLOGIN_PATH=/login\nQA_USER=u\nQA_PASS=p\n`);
+for (const panel of ["buyer", "supplier"]) fs.writeFileSync(path.join(data, `.env.${panel}`), `BASE_URL=${portal.url}\nALLOWED_HOSTS=127.0.0.1\nLOGIN_PATH=/login\nQA_USER=u\nQA_PASS=p\n`);
 for (const k of Object.keys(process.env)) if (/^(AI_|ANTHROPIC_|QA_)/.test(k)) delete process.env[k];
 Object.assign(process.env, { QA_DATA_DIR: data, SHOW_BROWSER: "false", AI_PROVIDER: "anthropic", AI_API_KEY: "test", AI_BASE_URL: claude.url });
 
 const { executeSuite } = await import("../../src/execute.js");
+const { generateSuite } = await import("../../src/suites.js");
 const { readLedger } = await import("../../src/ledger.js");
 type Suite = Parameters<typeof executeSuite>[0];
 
@@ -75,6 +76,21 @@ test("routes by difficulty, shares the cache across cases, sends only page chang
   assert.ok(saved.costUsd > 0);
   assert.equal(saved.usageByModel.length, 3);
   assert.ok(readLedger().length >= claude.seen.length);
+});
+
+test("every AI that writes, runs or reviews supplier cases is told that buyer details are never shown", async () => {
+  const told = (x: { body: any }) => /only the Buyer ID/i.test(JSON.stringify(x.body.system));
+  for (const panel of ["supplier", "buyer"] as const) {
+    claude.seen.length = 0;
+    script = (b) => (isReview(b) ? verdicts(b, "supported") : tester(b, JSON.stringify(b.messages).includes("must fail") ? "fail" : "pass"));
+    const s = { ...suite({}, { title: "must fail" }), panel };
+    await executeSuite(s, ids(s));
+    // The tester, the auditor (passes) and the supervisor (failures).
+    assert.equal(new Set(claude.seen.map((x) => JSON.stringify(x.body.system))).size, 3, panel);
+    script = () => ({ status: 400, error: "enough seen" });
+    await assert.rejects(generateSuite({ panel, module: "AI chatbot", about: "A chatbot.", uploads: [], exploreLive: false }, () => {}));
+    assert.deepEqual([...new Set(claude.seen.map(told))], [panel === "supplier"], panel);
+  }
 });
 
 test("a failure the supervisor doubts is run again by a stronger tester, and the finding is kept", async () => {

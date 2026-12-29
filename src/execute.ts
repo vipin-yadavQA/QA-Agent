@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { z } from "zod";
+import { businessRules } from "./business-rules.js";
 import { assertSafeHost, config, hasLogin, isBlockedAction, usePanel, type Panel } from "./config.js";
 import { login } from "./explore.js";
 import type { Feature, TestPlan } from "./generate.js";
@@ -545,7 +546,7 @@ async function runCase(
         stopReason = `The run's spending cap ($${meter.capUsd.toFixed(2)}) has been reached.`;
         break;
       }
-      const response = await chat({ role, system: SYSTEM, tools, messages, maxTokens: 16000, signal: hooks.signal });
+      const response = await chat({ role, system: SYSTEM + businessRules(config.panel), tools, messages, maxTokens: 16000, signal: hooks.signal });
 
       if (response.stop === "refusal") {
         return finish({ status: "blocked", actual: "The model declined to continue this test case.", discrepancies: [] }, { testerProblem: true });
@@ -703,7 +704,7 @@ async function wrapUp(
     } else {
       messages.push({ role: "user", content: ask });
     }
-    const response = await chat({ role, system: SYSTEM, tools, messages, maxTokens: 16000, signal });
+    const response = await chat({ role, system: SYSTEM + businessRules(config.panel), tools, messages, maxTokens: 16000, signal });
     messages.push({ role: "assistant", text: response.text, toolCalls: response.toolCalls, raw: response.raw });
     const results: ToolResultMsg[] = [];
     let recorded: RecordResult | undefined;

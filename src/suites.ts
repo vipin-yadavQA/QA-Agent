@@ -4,6 +4,7 @@ import mammoth from "mammoth";
 import { recallReviewed } from "./memory.js";
 import { z } from "zod";
 import { aiSettings, assertAiReady, generateStructured, roleSettings, type ImageType, type Part } from "./ai.js";
+import { businessRules } from "./business-rules.js";
 import { config, usePanel, type Panel } from "./config.js";
 import { explore } from "./explore.js";
 import { isLegacySpreadsheet, isSpreadsheet, readSpreadsheet, sheetsToText } from "./spreadsheet.js";
@@ -213,7 +214,7 @@ ${blocks.length ? "Module documents and design screenshots follow." : "No docume
   const parsed = await generateStructured({
     role: "designer",
     schema: GeneratedSuite,
-    system: SYSTEM,
+    system: SYSTEM + businessRules(input.panel),
     content: [{ type: "text", text: intro }, ...blocks, { type: "text", text: outro }],
     maxTokens: 64000,
     signal,

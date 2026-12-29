@@ -49,7 +49,8 @@ Work through the steps in order. Tell the user in one line which step you are on
   keys, an existing test-case sheet, test data, buttons that may be clicked despite the guard (for
   example "Approve", "Reject"), and module rules. Always apply the team's confirmed rules in
   [references/pactap-business-rules.md](references/pactap-business-rules.md), for example: any order whose
-  status contains "Pending" is a pending order, whatever the reason or wording.
+  status contains "Pending" is a pending order, whatever the reason or wording; and the supplier chatbot
+  never shows any buyer detail except the Buyer ID, whatever the PRD says.
 - **Run folder.** Create `.qa/skill-runs/<portal>-<module-slug>-<YYYY-MM-DDTHH-MM-SS>/` with
   `documents/` and `screenshots/` inside. `.qa/` is git-ignored. The QA Agent app lists a run
   under Runs once it has a `results.json`; it only changes the run when the user saves a review there.

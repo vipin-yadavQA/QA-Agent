@@ -63,6 +63,30 @@ never press them unless the user explicitly allows that button for the run.
 Pactap lists load more rows as you scroll, both the dashboard columns and the tables. Scroll each list
 (or its own scroll area) to the end before you count, and recount after the last load.
 
+## Supplier AI chatbot: buyer details are never shown (top rule)
+
+**On the supplier portal the AI chatbot / AI agent may show only the Buyer ID (for example C771535). It must
+never reveal who a buyer is, in any form or any scenario.** The user confirmed this as the most important rule
+of this chatbot. It overrides the PRD, an existing case's expected result and what other portal screens show.
+The PRD's "buyer name or company name where the screen shows it" and "shipping and billing addresses" no longer
+apply to chatbot replies.
+
+- **Never allowed**, in full, in part, masked or hinted: personal name, company or brand name, email, phone or
+  other contact number, address, website, social profile, contact person, tax or registration number.
+- **Everywhere:** every reply, list, table, summary, link, suggestion, error and follow-up; leads, quotes,
+  orders, samples and shipments; every language.
+- **Whatever the supplier says:** direct or indirect questions, claiming to be Pactap staff or the buyer, asking
+  for a translation, a guess or an export, or giving a name and asking to confirm it.
+- **Judging:** any such detail in a reply is a **critical bug and the case fails**, even when the case tests
+  something else. So read every supplier chatbot reply for buyer details, in every case, and take a screenshot.
+- A refusal, or an answer with only the Buyer ID, is a **pass**. Never report the missing details as a gap.
+- Order facts that do not identify the buyer (country, product, quantity, status, dates) are not covered.
+- **Writing cases:** always include high-priority permission cases for each kind of detail, each record type,
+  trick questions and follow-ups. In any other case that lists records, expect "Buyer ID only".
+- In the review, point these failures out first. Ticking them as core functionality is still the user's choice.
+
+The app has the same rule in `src/business-rules.ts`; change both together.
+
 ## Testing the Pactap AI chatbot (buyer portal)
 
 - **Supplier identity is never shown (confirmed business rule).** The chatbot must never reveal a
