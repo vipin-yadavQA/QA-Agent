@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { generateStructured, generateStructuredBatch, isFatalAiError, roleSettings, type BatchAnswer, type Part } from "./ai.js";
-import { isBlockedAction } from "./config.js";
+import { businessRules } from "./business-rules.js";
+import { config, isBlockedAction } from "./config.js";
 import { ESCALATE, type Role } from "./models.js";
 import type { TestResult } from "./report.js";
 
@@ -131,7 +132,7 @@ export async function reviewRuns(
         ],
       });
     }
-    const req = { role: job.role, schema: Verdicts, system: job.system, maxTokens: 16_000, signal: opts.signal };
+    const req = { role: job.role, schema: Verdicts, system: job.system + businessRules(config.panel), maxTokens: 16_000, signal: opts.signal };
     let answers: Map<string, BatchAnswer<Verdicts>>;
     if (opts.mode === "batch") answers = await generateStructuredBatch({ ...req, items, onStatus: opts.onStatus });
     else {
