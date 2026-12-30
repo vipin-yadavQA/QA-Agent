@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, type Browser, type Locator, type Page } from "@playwright/test";
-import { assertSafeHost, config, hasLogin, isBlockedAction, parsePanel, usePanel, type Panel } from "../../../../src/config.js";
+import { assertSafeHost, config, hasLogin, isBlockedAction, loginNeeded, parsePanel, usePanel, type Panel } from "../../../../src/config.js";
 import { login } from "../../../../src/explore.js";
 import { messageBoxLabel, scroll, scrollHints } from "../../../../src/page-tools.js";
 import { renderTree, type PageView } from "../../../../src/page-diff.js";
@@ -324,8 +324,9 @@ async function start() {
 
   const session: Session = { panel, port, pid: process.pid, baseUrl: config.baseUrl, allow: splitList(opt.allow), startedAt: new Date().toISOString(), headless, runDir, caseN: 0 };
   activity(session, `START    ${panel} panel (${config.baseUrl})${headless ? " [headless]" : " [visible window]"}`);
-  if (opt["no-login"]) {
-    await page.goto(config.baseUrl, { waitUntil: "domcontentloaded" });
+  const anonymous = opt["no-login"] || !loginNeeded();
+  if (anonymous) {
+    await page.goto(new URL(config.startPath, config.baseUrl).href, { waitUntil: "domcontentloaded" });
   } else {
     if (!hasLogin()) throw new Error(`No login for the ${panel} panel: QA_USER / QA_PASS are missing in ${config.panelFile}. Set them in the QA Agent UI (Settings), or pass --no-login.`);
     await login(page);
@@ -334,7 +335,7 @@ async function start() {
 
   saveSession(session);
   await settle(page);
-  console.log(`READY ${panel} panel at ${config.baseUrl} (${opt["no-login"] ? "not logged in" : `logged in as ${config.login.username}`}), ${headless ? "HEADLESS (no window)" : "VISIBLE browser window"}, debugging port ${port}, pid ${process.pid}`);
+  console.log(`READY ${panel} panel at ${config.baseUrl} (${anonymous ? "not logged in" : `logged in as ${config.login.username}`}), ${headless ? "HEADLESS (no window)" : "VISIBLE browser window"}, debugging port ${port}, pid ${process.pid}`);
   console.log(`RUN FOLDER ${runDir}`);
   console.log(await observe(page, drainSignals(), true));
 

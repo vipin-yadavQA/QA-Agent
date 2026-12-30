@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { aiSettings, assertAiReady, listModels, roleSettings, testConnection, testTeam, type AiSettings } from "./ai.js";
-import { config, describePanel, PANELS, parsePanel, readPanelSettings, writePanelSettings, writeSharedEnv } from "./config.js";
+import { assertSameSite, config, describePanel, PANELS, parsePanel, readPanelSettings, writePanelSettings, writeSharedEnv } from "./config.js";
 import { isAuto, resetAvailability, ROLES, ROLE_INFO } from "./models.js";
 import { executeSuite, executeTask, showBrowser, type RunEvent, type TaskInput } from "./execute.js";
 import { exportShareable, shareName } from "./report.js";
@@ -336,7 +336,8 @@ async function askProvider<T>(answer: Promise<T>): Promise<T> {
 function requireReadyPanel(value: unknown) {
   const panel = parsePanel(String(value ?? ""));
   const status = describePanel(panel);
-  if (!status.baseUrl || !status.hasLogin) {
+  if (!status.ready) {
+    if (panel === "others") throw new Error("Others is not set up: add the site's address in Settings");
     throw new Error(`The ${panel} panel is not set up: add its URL and login in Settings`);
   }
   return panel;
@@ -424,6 +425,7 @@ function startTaskJob(input: TaskInput, savedTaskId?: string, emailTo: string[] 
 async function startSavedTask(taskId: string, body: Record<string, unknown>): Promise<Job> {
   const task = await loadTask(taskId);
   requireReadyPanel(task.panel);
+  assertSameSite(task.panel, task.site);
   const fields = (Array.isArray(body.fields) ? body.fields : task.fields).map((f: { name?: unknown; value?: unknown }) => ({
     name: String(f.name ?? ""),
     value: String(f.value ?? ""),
@@ -469,6 +471,7 @@ function startGenerate(body: Record<string, unknown>): Job {
 async function startSuiteRun(suiteId: string, body: Record<string, unknown>): Promise<Job> {
   const suite = await loadSuite(suiteId);
   requireReadyPanel(suite.panel);
+  assertSameSite(suite.panel, suite.site);
   const caseIds = (Array.isArray(body.caseIds) ? body.caseIds : []).map(String);
   if (!caseIds.length) throw new Error("Select at least one test case to run.");
   const id = `${suite.panel}-suite-${stamp()}`;
@@ -670,6 +673,8 @@ const server = http.createServer(async (req, res) => {
         username: String(b.username ?? ""),
         password: String(b.password ?? ""),
         allowedHosts: String(b.allowedHosts ?? ""),
+        needsLogin: Boolean(b.needsLogin),
+        rules: String(b.rules ?? ""),
       });
       console.log(`  settings saved for ${panel} (${saved.baseUrl})`);
       return send(res, 200, saved);

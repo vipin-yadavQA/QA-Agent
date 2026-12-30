@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { config, type Panel } from "./config.js";
+import { config, siteOf, type Panel } from "./config.js";
 import type { TaskInput } from "./execute.js";
 import type { ActionLog, TestResult } from "./report.js";
 import { storeUploads, type SuiteFile, type Upload } from "./suites.js";
@@ -20,6 +20,8 @@ export interface SavedTask {
   id: string;
   name: string;
   panel: Panel;
+  /** "others" only: the site the test passed on. */
+  site?: string;
   module: string;
   about: string;
   instructions: string;
@@ -110,7 +112,7 @@ function mergeFields(given: Field[], used: { field: string; value: string }[] = 
 }
 
 function taskId(input: Pick<TaskInput, "panel" | "module" | "instructions">): string {
-  const key = `${input.panel}\n${(input.module ?? "").trim().toLowerCase()}\n${input.instructions.trim().replace(/\s+/g, " ").toLowerCase()}`;
+  const key = `${input.panel}${siteOf(input.panel) ?? ""}\n${(input.module ?? "").trim().toLowerCase()}\n${input.instructions.trim().replace(/\s+/g, " ").toLowerCase()}`;
   const hash = crypto.createHash("sha256").update(key).digest("hex").slice(0, 8);
   const slug = ((input.module || input.instructions).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "task").slice(0, 40);
   return `${input.panel}-${slug}-${hash}`;
@@ -195,6 +197,7 @@ export async function rememberRun(
     id,
     name: previous?.name ?? (input.module?.trim() ? `${input.module.trim()}: ${firstStep}` : firstStep),
     panel: input.panel,
+    site: siteOf(input.panel),
     module: input.module?.trim() ?? "",
     about: input.about?.trim() ?? "",
     instructions: input.instructions.trim(),

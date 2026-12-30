@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { chromium, type Page } from "@playwright/test";
+import { chromium, type Locator, type Page } from "@playwright/test";
 import { assertSafeHost, config, hasLogin } from "./config.js";
 import type { Feature } from "./generate.js";
 
@@ -97,6 +97,7 @@ export function loginField(page: Page, name: RegExp) {
 
 /** Same login flow as tests/global.setup.ts - keep the locators in sync with your app. */
 export async function login(page: Page) {
+  if (config.panel === "others") return loginAnywhere(page);
   await page.goto(config.login.path);
   await loginField(page, /email|username/i).fill(config.login.username).catch((e: Error) => {
     if (!/Timeout/.test(e.message)) throw e;
@@ -114,6 +115,34 @@ export async function login(page: Page) {
     throw new Error(`Login failed for the ${config.panel} panel: still on ${config.login.path} (check QA_USER/QA_PASS in ${config.panelFile})`);
   }
   await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
+}
+
+const SIGN_IN = /^\s*(log ?in|sign ?in)\s*$/i;
+/** The control that opens a login form on sites without a login page. */
+export const signInControl = (page: Page) => page.getByRole("button", { name: SIGN_IN }).or(page.getByRole("link", { name: SIGN_IN })).first();
+
+/** Login on a site we know nothing about: the form may only open after pressing "Sign in", and the address may never change. */
+async function loginAnywhere(page: Page) {
+  await page.goto(config.login.path, { waitUntil: "domcontentloaded" });
+  const user = loginField(page, /email|username/i);
+  const pass = loginField(page, /password/i);
+  const visible = (l: Locator, timeout: number) => l.waitFor({ state: "visible", timeout }).then(() => true, () => false);
+  await visible(user.or(signInControl(page)).first(), 20_000);
+  if (!(await visible(user, 2_000))) await signInControl(page).click({ timeout: 5_000 }).catch(() => {});
+  if (!(await visible(user, 10_000)) || !(await visible(pass, 5_000))) {
+    throw new Error(`No login form with an email or username and a password found at ${page.url()}. Check the address and login path in Settings. Logins with a code (OTP), a captcha or separate steps are not supported.`);
+  }
+  await user.fill(config.login.username);
+  await pass.fill(config.login.password);
+  const submit = page.locator("form").filter({ has: page.locator("input[type=password]") }).getByRole("button", { name: /log ?in|sign ?in|continue|submit/i }).first();
+  if (await submit.isVisible()) await submit.click();
+  else await pass.press("Enter");
+  const gone = await pass.waitFor({ state: "hidden", timeout: 20_000 }).then(() => true, () => false);
+  await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
+  // A wrong password can reload the page, which hides the form for a moment or closes the pop-up again.
+  if (!gone || (await pass.isVisible()) || (await signInControl(page).isVisible())) {
+    throw new Error(`Login failed at ${page.url()}: the site still asks to sign in. Check the username and password in Settings.`);
+  }
 }
 
 export async function loadExploration(featureName: string): Promise<Exploration> {

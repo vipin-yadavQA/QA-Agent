@@ -39,17 +39,19 @@ If login fails, check whether the credentials are missing (the error names the f
 wrong, or whether the login form has an OTP or captcha step. In the last case, ask the user. Never try to
 bypass an OTP or captcha.
 
-## Adding a portal later
+## Any other web application: `others`
 
-The QA Agent app knows only `admin`, `buyer` and `supplier` (the `PANELS` list in `src/config.ts`), and its
-UI shows only those. Adding a portal there means changing the app, which is out of scope for this skill.
-The skill itself supports extra portals without any app change:
+The user sets the address, an optional login and optional business rules in the QA Agent UI (Settings > Applications
+and logins > Others). They are kept in `.env.others` and `.qa/others-rules.md`, one site at a time.
 
-1. The user copies `.env.panel.example` to `.env.<name>` (lower-case letters, digits and dashes), for
-   example `.env.logistics`, and fills in `BASE_URL`, `ALLOWED_HOSTS`, `LOGIN_PATH`, `QA_USER` and
-   `QA_PASS`. Files matching `.env.*` are already git-ignored.
-2. Run `browser.ts start --panel logistics`.
-3. Add a row to the table above when the user asks to make the portal permanent.
+1. Run `browser.ts start --panel others`. Without a saved login it opens the site as a visitor.
+2. Check the address it prints is the site the user asked for. If not, ask the user to change it in Settings.
+3. Judge by the user's documents and `.qa/others-rules.md`. Pactap's business rules do not apply.
+4. It may be a live site. The safety guard does not stop "Submit", "Checkout" and similar buttons, so ask what must
+   not be done, and never submit, buy or book anything unless the user allowed it for this run.
+
+If "Sign in" is only a button on the page, login presses it and fills in the form that opens. Logins with an OTP, a
+captcha or separate steps are not supported.
 
 ## Permission testing across portals
 

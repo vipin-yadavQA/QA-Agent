@@ -24,7 +24,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { recallForFindings, type MemoryNote } from "../../../../src/memory.js";
+import { recallForFindings, siteKey, type MemoryNote } from "../../../../src/memory.js";
 
 interface Disc { title?: string; severity?: string; kind?: string; step?: string; expected?: string; actual?: string; details?: string; impact?: string; reproducibility?: string; evidence?: string }
 interface Res { case?: number; title?: string; status?: string; priority?: string; core?: boolean; actual?: string; discrepancies?: Disc[] }
@@ -54,7 +54,7 @@ async function main() {
   const dir = process.argv[2];
   if (!dir || !fs.existsSync(dir)) throw new Error("Usage: review-bugs.ts <runDir>");
   const src = fs.existsSync(path.join(dir, "results-all.json")) ? "results-all.json" : "results.json";
-  const raw = JSON.parse(fs.readFileSync(path.join(dir, src), "utf8")) as { module?: string; feature?: string; panel?: string; results?: Res[] };
+  const raw = JSON.parse(fs.readFileSync(path.join(dir, src), "utf8")) as { module?: string; feature?: string; panel?: string; baseUrl?: string; results?: Res[] };
   const run = path.basename(path.resolve(dir));
   const items: { id: string; caseNo?: number; caseTitle: string; status: string; d: Disc; img: string }[] = [];
   for (const r of raw.results ?? []) (r.discrepancies ?? []).forEach((d, i) => items.push({ id: `${r.case ?? "x"}-${i}`, caseNo: r.case, caseTitle: r.title ?? "", status: r.status ?? "", d, img: evidenceFile(dir, r.case, d.evidence) }));
@@ -63,7 +63,7 @@ async function main() {
   const order: Record<string, number> = { critical: 0, major: 1, minor: 2, trivial: 3 };
   items.sort((a, b) => (order[a.d.severity ?? ""] ?? 9) - (order[b.d.severity ?? ""] ?? 9) || (a.caseNo ?? 0) - (b.caseNo ?? 0));
 
-  const notes = await recallForFindings(items.map((it) => ({ title: it.d.title ?? "", expected: it.d.expected, actual: it.d.actual })), { panel: raw.panel ?? "unknown", module: raw.module ?? raw.feature ?? "unknown", notRun: run });
+  const notes = await recallForFindings(items.map((it) => ({ title: it.d.title ?? "", expected: it.d.expected, actual: it.d.actual })), { panel: siteKey(raw.panel, raw.baseUrl), module: raw.module ?? raw.feature ?? "unknown", notRun: run });
   const cards = items.map((it, n) => `
 <section class="card f" data-id="${esc(it.id)}">
   <div class="head">

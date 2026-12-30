@@ -87,6 +87,15 @@ export async function fakeClaude(reply: (body: any, n: number) => Answer) {
 export async function fakePortal() {
   const server = http.createServer((req, res) => {
     const html = (body: string, headers = {}) => res.writeHead(200, { "content-type": "text/html", ...headers }).end(`<!doctype html><title>Portal</title><body>${body}</body>`);
+    const home = `<h1>Home</h1><button onclick="this.nextElementSibling.textContent='Saved'">Save</button><p></p>`;
+    // A public site, and one whose only way in is a "Sign in" button on its home page.
+    if (req.url === "/open/") return html(home);
+    if (req.url === "/pop/") return html(/pop=1/.test(req.headers.cookie ?? "") ? home : `<button onclick="this.nextElementSibling.hidden=false">Sign in</button><form hidden method="post" action="/pop-login"><label>Email <input name="e"></label><label>Password <input name="p" type="password"></label><button>Sign in</button></form>`);
+    if (req.url === "/pop-login") {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      return void req.on("end", () => res.writeHead(302, { location: "/pop/", ...(/p=right/.test(raw) ? { "set-cookie": "pop=1; Path=/" } : {}) }).end());
+    }
     if (req.url === "/login" && req.method === "GET") return html(`<form method="post" action="/login"><label>Email <input name="e"></label><label>Password <input name="p" type="password"></label><button>Log in</button></form>`);
     if (req.url === "/login") return res.writeHead(302, { location: "/", "set-cookie": "s=1; Path=/" }).end();
     if (!/s=1/.test(req.headers.cookie ?? "")) return res.writeHead(302, { location: "/login" }).end();

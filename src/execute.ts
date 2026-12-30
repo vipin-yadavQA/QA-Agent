@@ -3,8 +3,8 @@ import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { z } from "zod";
 import { businessRules } from "./business-rules.js";
-import { assertSafeHost, config, hasLogin, isBlockedAction, usePanel, type Panel } from "./config.js";
-import { login } from "./explore.js";
+import { assertSafeHost, assertSameSite, config, hasLogin, isBlockedAction, loginNeeded, usePanel, type Panel } from "./config.js";
+import { login, signInControl } from "./explore.js";
 import type { Feature, TestPlan } from "./generate.js";
 import { chat, isFatalAiError, type ChatMessage, type Part, type ToolResultMsg, type ToolSpec } from "./ai.js";
 import { Meter, withMeter } from "./ledger.js";
@@ -965,9 +965,12 @@ export interface TaskInput {
   documents?: Upload[];
 }
 
+const where = (panel: Panel) =>
+  panel !== "others" ? `You are working in the ${panel} panel of the application. You are already logged in.`
+  : `You are testing the web application at ${config.baseUrl}. ${hasLogin() ? "You are already logged in." : "You are not logged in: test it as a visitor. A step that needs an account is blocked."}`;
+
 function taskPrompt(input: TaskInput, documentNames: string[] = []): string {
-  return `You are working in the ${input.panel} panel of the application. You are already logged in;
-skip any login step in the task.
+  return `${where(input.panel)}${loginNeeded() ? " Skip any login step in the task." : ""}
 
 Module: ${input.module?.trim() || "(not named)"}
 How the module should work:
@@ -1081,7 +1084,7 @@ export async function executeTask(
 ): Promise<{ report: string; result: TestResult }> {
   usePanel(input.panel);
   assertSafeHost();
-  if (!hasLogin()) throw new Error(`No login for the ${input.panel} panel: set QA_USER and QA_PASS in ${config.panelFile}`);
+  if (loginNeeded() && !hasLogin()) throw new Error(`No login for the ${input.panel} panel: set QA_USER and QA_PASS in ${config.panelFile}`);
 
   const firstStep = input.instructions.trim().split("\n")[0].slice(0, 90);
   const title = input.module?.trim() ? `${input.module.trim()}: ${firstStep}` : firstStep;
@@ -1134,16 +1137,12 @@ export async function executeTask(
         emit({ type: "status", text: `The tester will use: ${used.map((u) => u.name).join(", ")}` });
       }
     }
-    const spec: CaseSpec = { prompt: taskPrompt(input, docs ? documents.map((d) => d.name) : []), startPath: "/", meta, docs };
+    const spec: CaseSpec = { prompt: taskPrompt(input, docs ? documents.map((d) => d.name) : []), startPath: config.startPath, meta, docs };
 
     browser = await chromium.launch(uiLaunch());
     const contextOpts = { baseURL: config.baseUrl, viewport: { width: 1440, height: 900 } };
-    emit({ type: "status", text: `Logging in to the ${input.panel} panel (${config.baseUrl})` });
-    const loginContext = await browser.newContext(contextOpts);
-    await login(await loginContext.newPage());
-    const storageState = await loginContext.storageState();
-    await loginContext.close();
-    emit({ type: "status", text: "Logged in. The AI tester is starting." });
+    const storageState = await signedIn(browser, contextOpts, (text) => emit({ type: "status", text }));
+    emit({ type: "status", text: `${storageState ? "Logged in. " : ""}The AI tester is starting.` });
 
     const context = await browser.newContext({ ...contextOpts, storageState });
     try {
@@ -1193,7 +1192,7 @@ export async function executeTask(
 
 /** How one generated manual test case is presented to the AI tester. */
 function casePrompt(suite: Suite, c: ManualCase, allowedActions: string[] = []): Pick<CaseSpec, "shared" | "prompt"> {
-  const shared = `You are working in the ${suite.panel} panel of the application. You are already logged in.
+  const shared = `${where(suite.panel)}
 
 Module: ${suite.module}
 How the module should work:
@@ -1243,7 +1242,8 @@ export async function executeSuite(
   if (!cases.length) throw new Error("Select at least one test case to run.");
   usePanel(suite.panel);
   assertSafeHost();
-  if (!hasLogin()) throw new Error(`No login for the ${suite.panel} panel: set it in Settings`);
+  assertSameSite(suite.panel, suite.site);
+  if (loginNeeded() && !hasLogin()) throw new Error(`No login for the ${suite.panel} panel: set it in Settings`);
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const outDir = path.join(config.paths.reports, runName ?? `${suite.panel}-suite-${stamp}`);
@@ -1283,15 +1283,11 @@ export async function executeSuite(
   try {
     const chrome = (browser = await chromium.launch(uiLaunch()));
     const contextOpts = { baseURL: config.baseUrl, viewport: { width: 1440, height: 900 } };
-    emit({ type: "status", text: `Logging in to the ${suite.panel} panel (${config.baseUrl})` });
-    const loginContext = await browser.newContext(contextOpts);
-    await login(await loginContext.newPage());
-    let storageState = await loginContext.storageState();
-    await loginContext.close();
+    let storageState = await signedIn(browser, contextOpts, (text) => emit({ type: "status", text }));
 
     const specOf = (c: ManualCase): CaseSpec => ({
       ...casePrompt(suite, c, opts.allowedActions),
-      startPath: "/",
+      startPath: config.startPath,
       meta: { title: `${c.id}: ${c.title}`, type: c.type, priority: c.priority, steps: c.steps, expected: c.expected },
       docs: opts.docs?.length ? opts.docs : undefined,
     });
@@ -1368,12 +1364,31 @@ export async function executeSuite(
   return { report, results };
 }
 
+/** Logs in once and returns the session every case starts from; undefined for a public site. */
+async function signedIn(browser: Browser, contextOpts: Parameters<Browser["newContext"]>[0], status: (text: string) => void) {
+  if (!loginNeeded()) {
+    status(`Opening ${config.baseUrl} without a login`);
+    return undefined;
+  }
+  status(`Logging in to the ${config.panel} panel (${config.baseUrl})`);
+  const context = await browser.newContext(contextOpts);
+  try {
+    await login(await context.newPage());
+    return await context.storageState();
+  } finally {
+    await context.close();
+  }
+}
+
 /** True when opening the app with this context's saved login lands on the login page. */
 async function sessionExpired(context: BrowserContext): Promise<boolean> {
+  if (!loginNeeded()) return false;
   const page = await context.newPage();
   try {
-    await page.goto(config.baseUrl, { waitUntil: "domcontentloaded" });
+    await page.goto(new URL(config.startPath, config.baseUrl).href, { waitUntil: "domcontentloaded" });
     await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
+    // Other sites may have no login page of their own: there, a "Sign in" control means the login is gone.
+    if (config.panel === "others") return await signInControl(page).isVisible();
     return new URL(page.url()).pathname.startsWith(config.login.path);
   } catch {
     return false;

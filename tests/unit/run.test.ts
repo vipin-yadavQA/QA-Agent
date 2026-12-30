@@ -93,6 +93,41 @@ test("every AI that writes, runs or reviews supplier cases is told that buyer de
   }
 });
 
+const others = (lines: string) => fs.writeFileSync(path.join(data, ".env.others"), `BASE_URL=${portal.url}\nALLOWED_HOSTS=127.0.0.1\n${lines}\n`);
+
+test("Others: a public site runs without a login, from its own start page, with its own rules", async () => {
+  others("START_PATH=/open/");
+  fs.mkdirSync(path.join(data, ".qa"), { recursive: true });
+  fs.writeFileSync(path.join(data, ".qa", "others-rules.md"), "Totals are always shown in euro.");
+  script = (b) => (isReview(b) ? verdicts(b, "supported") : tester(b));
+  const s = { ...suite({}), panel: "others" as const, site: portal.url };
+  const { results } = await executeSuite(s, ids(s));
+  assert.equal(results[0].status, "pass", results[0].actual);
+  assert.match(JSON.stringify(claude.seen[0].body.messages), /\/open\//);
+  assert.doesNotMatch(JSON.stringify(claude.seen[0].body.messages), /already logged in/);
+  assert.ok(claude.seen.every((x) => /always shown in euro/.test(JSON.stringify(x.body.system))));
+
+  claude.seen.length = 0;
+  const b = suite({});
+  await executeSuite(b, ids(b));
+  assert.ok(claude.seen.every((x) => !/always shown in euro/.test(JSON.stringify(x.body.system))));
+  await assert.rejects(executeSuite({ ...s, site: "https://other.example.com" }, ids(s)), /other\.example\.com/);
+});
+
+test("Others: a Sign in button on the home page logs in, and a wrong password is reported", async () => {
+  script = (b) => (isReview(b) ? verdicts(b, "supported") : tester(b));
+  const s = { ...suite({}, {}), panel: "others" as const, site: portal.url };
+  others("START_PATH=/pop/\nQA_USER=u\nQA_PASS=right");
+  const seen: string[] = [];
+  const { results } = await executeSuite(s, ids(s), { onEvent: (e: any) => seen.push(e.text ?? "") });
+  assert.deepEqual(results.map((r) => r.status), ["pass", "pass"]);
+  assert.ok(!seen.some((t) => /login expired/.test(t)));
+  others("START_PATH=/pop/\nQA_USER=u\nQA_PASS=wrong");
+  const failed = await executeSuite(s, ids(s));
+  assert.equal(failed.results.length, 0);
+  assert.match(JSON.parse(fs.readFileSync(path.join(path.dirname(failed.report), "results.json"), "utf8")).error, /Login failed/);
+});
+
 test("a failure the supervisor doubts is run again by a stronger tester, and the finding is kept", async () => {
   const bug = { title: "No message", severity: "major", kind: "bug", step: "Click Save", expected: "Saved", actual: "nothing", evidence: null };
   script = (b) => (isReview(b) ? verdicts(b, "retest") : b.model.includes("haiku") ? tester(b, "fail", [bug]) : tester(b));

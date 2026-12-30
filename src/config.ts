@@ -15,7 +15,8 @@ const sharedEnvFile = path.join(data, ".env");
 // login live in .env.<panel>, so credentials for one panel can never leak into another.
 dotenv.config({ path: sharedEnvFile });
 
-export const PANELS = ["admin", "buyer", "supplier"] as const;
+/** The Pactap portals, and "others": any other web application, one site at a time. */
+export const PANELS = ["admin", "buyer", "supplier", "others"] as const;
 export type Panel = (typeof PANELS)[number];
 
 export function parsePanel(value: string): Panel {
@@ -37,12 +38,20 @@ function loginPathOf(value = ""): string {
   return value.trim().replace(/^\/*https?:\/\/[^/]*/i, "").replace(/^(?!\/|$)/, "/") || "/login";
 }
 
+/** Business rules for the site in "others", written by the QA engineer in Settings. */
+const othersRulesFile = path.join(data, ".qa", "others-rules.md");
+const MAX_RULES = 10_000;
+export const othersRules = () => (fs.existsSync(othersRulesFile) ? fs.readFileSync(othersRulesFile, "utf8").trim() : "");
+
 function build(panel: Panel) {
   const file = panelFile(panel);
   // Panel settings come only from the panel's file, never from .env or the shell.
   const vars = fs.existsSync(file) ? dotenv.parse(fs.readFileSync(file)) : {};
+  const startPath = vars.START_PATH || "/";
   return {
     panel,
+    /** Page every run starts on; only "others" can have one of its own. */
+    startPath,
     panelFile: path.relative(data, file) || file,
     /** Empty when the panel file is missing or has no BASE_URL; assertSafeHost reports it. */
     baseUrl: (vars.BASE_URL ?? "").trim().replace(/\/$/, ""),
@@ -52,7 +61,7 @@ function build(panel: Panel) {
       .map((h) => h.trim().toLowerCase())
       .filter(Boolean),
     login: {
-      path: loginPathOf(vars.LOGIN_PATH),
+      path: panel === "others" && !vars.LOGIN_PATH ? startPath : loginPathOf(vars.LOGIN_PATH),
       username: vars.QA_USER || "",
       password: vars.QA_PASS || "",
     },
@@ -89,6 +98,8 @@ export function readPanelSettings(panel: Panel) {
   return {
     panel,
     baseUrl: c.baseUrl,
+    startPath: c.startPath,
+    rules: panel === "others" ? othersRules() : "",
     loginPath: c.login.path,
     username: c.login.username,
     hasPassword: Boolean(c.login.password),
@@ -113,6 +124,10 @@ export interface PanelSettingsInput {
   /** Leave empty to keep the stored password. */
   password?: string;
   allowedHosts?: string;
+  /** "others" only: false for a public site. */
+  needsLogin?: boolean;
+  /** "others" only: business rules in plain words. */
+  rules?: string;
 }
 
 /** Write .env.<panel> from the UI. A pasted login URL is split into site root and login path. */
@@ -124,6 +139,7 @@ export function writePanelSettings(panel: Panel, input: PanelSettingsInput) {
     throw new Error("Enter the panel URL, e.g. https://staging.example.com");
   }
   if (!/^https?:$/.test(url.protocol)) throw new Error("The panel URL must start with http:// or https://");
+  if (panel === "others") return writeOthers(url, input);
   const pastedPath = url.pathname.replace(/\/$/, "");
   const loginPath = loginPathOf(input.loginPath?.trim() || pastedPath);
   const current = build(panel);
@@ -155,6 +171,36 @@ QA_PASS=${envValue(password)}
   }
   if (config.panel === panel) usePanel(panel);
   return readPanelSettings(panel);
+}
+
+/** "others" holds one site at a time: with a new address, nothing of the previous site is kept. */
+function writeOthers(url: URL, input: PanelSettingsInput) {
+  const current = build("others");
+  const newSite = url.origin !== current.baseUrl;
+  const username = input.needsLogin ? input.username.trim() : "";
+  const password = input.needsLogin ? input.password || (newSite ? "" : current.login.password) : "";
+  if (input.needsLogin && !(username && password)) throw new Error("Enter the username and password for this site, or untick \"This site needs a login\".");
+  let rules = (input.rules ?? "").trim();
+  if (rules.length > MAX_RULES) throw new Error(`The rules are too long (${rules.length} characters; at most ${MAX_RULES}).`);
+  if (newSite && rules === othersRules()) rules = "";
+  let hosts = (input.allowedHosts ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean).join(",");
+  if (!hosts || (newSite && hosts === current.allowedHosts.join(","))) hosts = url.hostname;
+  const text = `# Any other web application, saved from the QA Agent UI. Never commit this file.
+BASE_URL=${envValue(url.origin)}
+START_PATH=${envValue(url.pathname + url.search + url.hash)}
+ALLOWED_HOSTS=${envValue(hosts)}
+
+# Empty for a public site. An empty LOGIN_PATH means the start page.
+LOGIN_PATH=${envValue(input.needsLogin && input.loginPath?.trim() ? loginPathOf(input.loginPath) : "")}
+QA_USER=${envValue(username)}
+QA_PASS=${envValue(password)}
+`;
+  fs.mkdirSync(path.dirname(othersRulesFile), { recursive: true });
+  fs.writeFileSync(othersRulesFile, rules ? `${rules}\n` : "");
+  fs.writeFileSync(panelFile("others"), text, { encoding: "utf8" });
+  if (build("others").login.password !== password) throw new Error("Saved settings did not read back correctly; please report this");
+  if (config.panel === "others") usePanel("others");
+  return readPanelSettings("others");
 }
 
 /**
@@ -192,9 +238,21 @@ export function writeSharedEnv(values: Record<string, string>) {
 /** Whether a panel is ready to use, without switching to it. Never exposes credentials. */
 export function describePanel(panel: Panel) {
   const c = build(panel);
-  return { panel, baseUrl: c.baseUrl, hasLogin: Boolean(c.login.username && c.login.password), panelFile: c.panelFile };
+  const hasLogin = Boolean(c.login.username && c.login.password);
+  return { panel, baseUrl: c.baseUrl, hasLogin, ready: Boolean(c.baseUrl && (hasLogin || panel === "others")), panelFile: c.panelFile };
 }
 
+/** The site "others" points at now, stored with its cases and saved tests. The Pactap portals need none. */
+export const siteOf = (panel: Panel) => (panel === "others" ? build(panel).baseUrl || undefined : undefined);
+
+/** Cases written for one site must not run on another. */
+export function assertSameSite(panel: Panel, site?: string) {
+  const now = siteOf(panel);
+  if (site && now !== site) throw new Error(`These tests were written for ${site}, but Others is set to ${now ?? "no site"}. Change the address in Settings first.`);
+}
+
+/** The Pactap portals always need a login; another site only when one was given. */
+export const loginNeeded = () => config.panel !== "others" || hasLogin();
 export const hasLogin = () => Boolean(config.login.username && config.login.password);
 
 /** Refuse to point the agent or the tests at any host not listed in ALLOWED_HOSTS. */

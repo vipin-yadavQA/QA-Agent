@@ -73,7 +73,7 @@ textarea, input[type=text], input[type=password], input[type=search], select { w
 textarea { resize: vertical; }
 textarea:focus, input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 #about { min-height: 80px; } #instructions { min-height: 140px; } #testData { min-height: 70px; }
-.panels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; }
 .panel-opt { position: relative; margin: 0; font-weight: 400; min-width: 0; }
 .panel-opt input { position: absolute; opacity: 0; }
 .panel-opt span { display: block; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); cursor: pointer; text-transform: capitalize; font-weight: 600; }
@@ -233,16 +233,18 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
 <dialog id="settings" aria-labelledby="settings-h">
   <form id="settingsForm" method="dialog">
     <div class="dlg-head">
-      <h2 id="settings-h">Panel URLs and logins</h2>
+      <h2 id="settings-h">Applications and logins</h2>
       <button type="button" class="ghost small" id="closeSettings" aria-label="Close">Close</button>
     </div>
     <div class="dlg-body">
       <div class="tabs" role="tablist" id="settingsTabs"></div>
-      <label for="sBaseUrl">Panel URL <span class="hint">a full login link is fine too</span></label>
+      <div class="note others-only hidden"><strong>Others</strong> is any other website or web app, one at a time. Saving a new address clears the login and rules of the previous one. If it is a live site, say in your test what must not be done: the safety guard does not stop buttons such as "Submit" or "Checkout".</div>
+      <label for="sBaseUrl">Address <span class="hint" id="sBaseUrlHint"></span></label>
       <input type="text" id="sBaseUrl" placeholder="https://staging.example.com" autocomplete="off">
+      <label class="check others-only hidden"><input type="checkbox" id="sNeedsLogin"> This site needs a login</label>
       <div class="grid2">
-        <div>
-          <label for="sLoginPath">Login page path</label>
+        <div class="login-only">
+          <label for="sLoginPath">Login page path <span class="hint others-only hidden">optional</span></label>
           <input type="text" id="sLoginPath" placeholder="/auth/login" autocomplete="off">
         </div>
         <div>
@@ -250,11 +252,17 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
           <input type="text" id="sHosts" placeholder="taken from the URL" autocomplete="off">
         </div>
       </div>
+      <div class="login-only">
       <label for="sUser">Username / email</label>
       <input type="text" id="sUser" autocomplete="off">
       <label for="sPass">Password <span class="hint" id="sPassHint"></span></label>
       <input type="password" id="sPass" autocomplete="new-password">
-      <div class="note">Saved only on this computer, in the panel's .env file. The password is never shown again.</div>
+      </div>
+      <div class="others-only hidden">
+        <label for="sRules">Business rules <span class="hint">optional; what must always be true, in plain words</span></label>
+        <textarea id="sRules" rows="5" maxlength="10000" placeholder="e.g. An order can't be closed before it is delivered."></textarea>
+      </div>
+      <div class="note">Saved only on this computer. The password is never shown again.</div>
       <div class="actions">
         <button type="submit" class="primary" id="saveSettings">Save</button>
       </div>
@@ -371,8 +379,8 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
   <section class="card" aria-labelledby="task-h">
     <h2 id="task-h">What do you want to test?</h2>
     <form id="form">
-      <label>Panel</label>
-      <div class="panels" id="panels" role="radiogroup" aria-label="Panel"></div>
+      <label>Application</label>
+      <div class="panels" id="panels" role="radiogroup" aria-label="Application"></div>
 
       <label for="module">Module</label>
       <input type="text" id="module" placeholder="e.g. Login, Product Catalog, Checkout" autocomplete="off">
@@ -476,7 +484,7 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
     <h2 id="hist-h">Runs</h2>
     <div class="filters">
       <input type="search" id="runSearch" placeholder="Search runs…" aria-label="Search runs">
-      <select id="runPanel" aria-label="Panel"><option value="">All panels</option><option>admin</option><option>buyer</option><option>supplier</option></select>
+      <select id="runPanel" aria-label="Application"><option value="">All applications</option><option>admin</option><option>buyer</option><option>supplier</option><option>others</option></select>
       <select id="runSource" aria-label="Tested by"><option value="">App and Claude Code</option><option value="app">This app</option><option value="claude">Claude Code</option></select>
       <select id="runReview" aria-label="Review"><option value="">Any review state</option><option value="needed">Needs review</option><option value="done">Reviewed</option></select>
       <label class="check owner hidden" style="margin:0"><input type="checkbox" id="runHidden"> Show hidden</label>
@@ -500,7 +508,7 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
       <input type="search" id="bugSearch" placeholder="Search bugs, modules, steps…" aria-label="Search bugs">
       <select id="bugState" aria-label="Review"><option value="">Confirmed and not reviewed</option><option value="yes">Confirmed</option><option value="no">Not reviewed</option></select>
       <select id="bugSeverity" aria-label="Severity"><option value="">All severities</option><option>critical</option><option>major</option><option>minor</option><option>trivial</option></select>
-      <select id="bugPanel" aria-label="Panel"><option value="">All panels</option><option>admin</option><option>buyer</option><option>supplier</option></select>
+      <select id="bugPanel" aria-label="Application"><option value="">All applications</option><option>admin</option><option>buyer</option><option>supplier</option><option>others</option></select>
       <select id="bugModule" aria-label="Module"><option value="">All modules</option></select>
     </div>
     <div id="bugs"><p class="muted">Loading…</p></div>
@@ -518,7 +526,7 @@ button.danger { background: transparent; color: var(--fail); border: 1px solid v
 <div class="view hidden" data-view="settings">
   <section class="card full" aria-labelledby="set-h">
     <h2 id="set-h">Settings</h2>
-    <div class="set-row"><div><strong>Panel logins</strong><div class="note" style="margin:0">Address, username and password of each portal</div></div><button type="button" class="ghost" id="openSettings">Open</button></div>
+    <div class="set-row"><div><strong>Applications and logins</strong><div class="note" style="margin:0">Address and login of each Pactap portal, and of any other site you want to test</div></div><button type="button" class="ghost" id="openSettings">Open</button></div>
     <div class="set-row"><div><strong>AI provider</strong><div class="note" style="margin:0">API key, model and spending limit</div></div><button type="button" class="ghost" id="openAi">Open</button></div>
     <div class="set-row"><div><strong>Email</strong><div class="note" style="margin:0">The account reports are sent from</div></div><button type="button" class="ghost" id="openMail">Open</button></div>
     <div class="set-row hidden" id="shareRow"><div><strong>Link for your team</strong><div class="note" style="margin:0">They sign in with the team password</div></div><button type="button" class="ghost" id="shareBtn">Copy link</button></div>
@@ -585,6 +593,8 @@ function saveDraft() {
 function loadDraft() {
   try { return JSON.parse(localStorage.getItem(DRAFT) || "null"); } catch { return null; }
 }
+/** "buyer panel", or for Others the site itself. */
+const appName = (x) => (x.panel === "others" ? `others${x.site ? ` (${x.site.replace(/^https?:\/\//, "")})` : ""}` : `${x.panel} panel`);
 const selectedPanel = () => document.querySelector("input[name=panel]:checked")?.value;
 
 let source = null;
@@ -617,8 +627,8 @@ async function loadPanels() {
   if (empty && !data.active) empty.innerHTML = idleText();
   const draft = loadDraft();
   $("panels").innerHTML = data.panels.map((p) => {
-    const ready = Boolean(p.baseUrl && p.hasLogin);
-    const why = !p.baseUrl ? `Not set up (${p.panelFile})` : !p.hasLogin ? `No login (${p.panelFile})` : p.baseUrl.replace(/^https?:\/\//, "");
+    const ready = p.ready;
+    const why = !p.baseUrl ? (p.panel === "others" ? "Any site: add it in Settings" : `Not set up (${p.panelFile})`) : !p.ready ? `No login (${p.panelFile})` : p.baseUrl.replace(/^https?:\/\//, "");
     return `<label class="panel-opt"><input type="radio" name="panel" value="${esc(p.panel)}" ${ready ? "" : "disabled"}>
       <span><i class="dot ${ready ? "" : "off"}"></i>${esc(p.panel)}<small title="${esc(why)}">${esc(why)}</small></span></label>`;
   }).join("");
@@ -844,7 +854,7 @@ $("form").addEventListener("submit", async (ev) => {
     files,
     emailTo: emailForRun(),
   };
-  if (!body.panel) { $("formMsg").textContent = "Pick a panel that is set up."; $("formMsg").classList.add("err-msg"); return; }
+  if (!body.panel) { $("formMsg").textContent = "Pick an application that is set up (Settings > Applications and logins)."; $("formMsg").classList.add("err-msg"); return; }
   if (cases && !body.module.trim()) { $("formMsg").textContent = "Enter the module name first."; $("formMsg").classList.add("err-msg"); return; }
   $("run").disabled = true;
   try {
@@ -876,14 +886,22 @@ function fillSettings() {
   const s = settings.find((x) => x.panel === settingsPanel) || {};
   $("settingsTabs").innerHTML = settings.map((x) =>
     `<button type="button" class="tab" role="tab" aria-selected="${x.panel === settingsPanel}" data-p="${esc(x.panel)}">${esc(x.panel)}</button>`).join("");
-  $("sBaseUrl").value = s.baseUrl || "";
-  $("sLoginPath").value = s.loginPath || "/auth/login";
+  const others = settingsPanel === "others";
+  document.querySelectorAll("#settings .others-only").forEach((el) => el.classList.toggle("hidden", !others));
+  $("sBaseUrlHint").textContent = others ? "the page to start on" : "a full login link is fine too";
+  $("sNeedsLogin").checked = !others || Boolean(s.hasPassword);
+  $("sRules").value = s.rules || "";
+  showLogin();
+  $("sBaseUrl").value = (s.baseUrl || "") + (others && s.startPath !== "/" ? s.startPath || "" : "");
+  $("sLoginPath").value = others ? (s.hasPassword && s.loginPath !== s.startPath ? s.loginPath : "") : s.loginPath || "/auth/login";
   $("sHosts").value = s.allowedHosts && s.allowedHosts !== "localhost,127.0.0.1" ? s.allowedHosts : "";
   $("sUser").value = s.username || "";
   $("sPass").value = "";
   $("sPassHint").textContent = s.hasPassword ? "saved; leave blank to keep it" : "not set yet";
   $("settingsMsg").textContent = "";
 }
+const showLogin = () => document.querySelectorAll("#settings .login-only").forEach((el) => el.classList.toggle("hidden", !$("sNeedsLogin").checked));
+$("sNeedsLogin").addEventListener("change", showLogin);
 async function openSettings(panel) {
   try {
     settings = await (await serverFetch("/api/settings")).json();
@@ -907,14 +925,14 @@ $("settingsForm").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   $("settingsMsg").classList.remove("err-msg");
   $("settingsMsg").textContent = "Saving…";
-  const body = { baseUrl: $("sBaseUrl").value, loginPath: $("sLoginPath").value, username: $("sUser").value, password: $("sPass").value, allowedHosts: $("sHosts").value };
+  const body = { baseUrl: $("sBaseUrl").value, loginPath: $("sLoginPath").value, username: $("sUser").value, password: $("sPass").value, allowedHosts: $("sHosts").value, needsLogin: $("sNeedsLogin").checked, rules: $("sRules").value };
   try {
     const res = await serverFetch(`/api/settings/${encodeURIComponent(settingsPanel)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
     settings = settings.map((x) => (x.panel === settingsPanel ? data : x));
     fillSettings();
-    $("settingsMsg").textContent = `Saved the ${settingsPanel} panel (${data.baseUrl}).`;
+    $("settingsMsg").textContent = `Saved ${settingsPanel} (${data.baseUrl}).`;
     loadPanels();
   } catch (e) {
     $("settingsMsg").textContent = e.message;
@@ -1103,7 +1121,7 @@ async function loadSuites(selectId) {
   try {
     const list = await (await serverFetch("/api/suites")).json();
     $("suitePick").innerHTML = `<option value="">Open saved test cases…</option>` + list.map((s) =>
-      `<option value="${esc(s.id)}" ${s.id === selectId ? "selected" : ""}>${esc(s.module)} · ${esc(s.panel)} · ${s.cases} cases · ${esc(when(s.createdAt))}</option>`).join("");
+      `<option value="${esc(s.id)}" ${s.id === selectId ? "selected" : ""}>${esc(s.module)} · ${esc(appName(s))} · ${s.cases} cases · ${esc(when(s.createdAt))}</option>`).join("");
   } catch {}
 }
 $("suitePick").addEventListener("change", () => { if ($("suitePick").value) openSuite($("suitePick").value); });
@@ -1122,7 +1140,7 @@ function renderSuite() {
   const images = s.files.filter((f) => f.kind === "image");
   const fileUrlS = (f) => `/api/suites/${encodeURIComponent(s.id)}/files/${encodeURIComponent(f.stored)}`;
   $("suiteView").innerHTML = `
-    <div class="row"><h3 style="margin:0;font-size:16px">${esc(s.module)} <span class="muted" style="font-weight:400;font-size:13px">· ${esc(s.panel)} panel · ${s.cases.length} cases</span></h3>
+    <div class="row"><h3 style="margin:0;font-size:16px">${esc(s.module)} <span class="muted" style="font-weight:400;font-size:13px">· ${esc(appName(s))} · ${s.cases.length} cases</span></h3>
       <span class="share-row"><a class="dl" href="/api/suites/${encodeURIComponent(s.id)}/xlsx" title="Editable Excel workbook: Summary + one sheet per section, with Actual Result and Pass/Fail columns. Upload to Google Drive to open in Google Sheets.">⬇ Excel (.xlsx)</a>
       <a href="/api/suites/${encodeURIComponent(s.id)}/csv" style="align-self:center;font-size:12px">CSV</a></span></div>
     <p>${esc(s.summary)}</p>
@@ -1231,12 +1249,12 @@ function renderTasks() {
     box.innerHTML = `<p class="muted">No saved tasks yet. Run a workflow; when it passes it appears here.</p>`;
     return;
   }
-  const list = savedTasks.filter((t) => !q || [t.name, t.module, t.instructions, t.panel].join(" ").toLowerCase().includes(q));
+  const list = savedTasks.filter((t) => !q || [t.name, t.module, t.instructions, appName(t)].join(" ").toLowerCase().includes(q));
   box.innerHTML = list.map((t) => {
     const last = t.runs[0];
     return `<details class="task" data-id="${esc(t.id)}" ${open.has(t.id) ? "open" : ""}>
       <summary>
-        <span><span class="t">${esc(t.name)}</span><br><span class="sub">${esc(t.panel)} panel · ${t.fields.length} data field(s) · ${t.path.length} remembered step(s) · ${t.runs.length} run(s)${t.documents?.length ? ` · ${t.documents.length} document(s)` : ""}</span></span>
+        <span><span class="t">${esc(t.name)}</span><br><span class="sub">${esc(appName(t))} · ${t.fields.length} data field(s) · ${t.path.length} remembered step(s) · ${t.runs.length} run(s)${t.documents?.length ? ` · ${t.documents.length} document(s)` : ""}</span></span>
         <span>${last ? `<span class="status-pill st-${esc(last.status)}">${esc(last.status)}</span> <span class="sub">${esc(when(last.at))}</span>` : ""}</span>
       </summary>
       <div class="tbody">

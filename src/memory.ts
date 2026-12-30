@@ -24,6 +24,16 @@ export interface ReviewedFinding {
   reviewedAt: string;
 }
 
+/** Where a finding belongs: a Pactap portal, or for "others" the site, so two sites never share their bugs. */
+export function siteKey(panel = "unknown", baseUrl = ""): string {
+  if (panel !== "others") return panel;
+  try {
+    return `others-${new URL(baseUrl).host}`;
+  } catch {
+    return panel;
+  }
+}
+
 export interface MemoryNote {
   title: string;
   confirmed: boolean;
