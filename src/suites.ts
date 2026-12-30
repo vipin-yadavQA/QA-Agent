@@ -1,11 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import mammoth from "mammoth";
-import { recallReviewed } from "./memory.js";
+import { recallReviewed, siteKey } from "./memory.js";
 import { z } from "zod";
 import { aiSettings, assertAiReady, generateStructured, roleSettings, type ImageType, type Part } from "./ai.js";
 import { businessRules } from "./business-rules.js";
-import { config, usePanel, type Panel } from "./config.js";
+import { config, loginNeeded, siteOf, usePanel, type Panel } from "./config.js";
 import { explore } from "./explore.js";
 import { isLegacySpreadsheet, isSpreadsheet, readSpreadsheet, sheetsToText } from "./spreadsheet.js";
 
@@ -49,6 +49,8 @@ export interface SuiteFile {
 export interface Suite {
   id: string;
   panel: Panel;
+  /** "others" only: the site the cases were written for. */
+  site?: string;
   module: string;
   about: string;
   createdAt: string;
@@ -172,6 +174,7 @@ export async function generateSuite(input: GenerateInput, log: (msg: string) => 
   if (!input.module.trim()) throw new Error("Give the module a name first.");
   if (!input.uploads.length && !input.about.trim()) throw new Error("Upload a document or screenshot, or describe the module.");
   assertAiReady();
+  const site = siteOf(input.panel);
 
   const { blocks, used, skipped } = await toBlocks(input.uploads);
   for (const s of skipped) log(`Skipped ${s}`);
@@ -185,8 +188,8 @@ export async function generateSuite(input: GenerateInput, log: (msg: string) => 
     const exploration = await explore({
       name: "suite-context",
       description: input.about,
-      startPath: input.startPath || "/",
-      requiresAuth: true,
+      startPath: input.startPath || config.startPath,
+      requiresAuth: loginNeeded(),
       maxPages: 3,
     });
     live = exploration.pages
@@ -196,10 +199,10 @@ export async function generateSuite(input: GenerateInput, log: (msg: string) => 
   }
 
   // Bugs the QA engineer confirmed before, so the new suite checks them again. Empty when the memory is not running.
-  const known = await recallReviewed(`${input.module} ${input.about}`, { panel: input.panel, module: input.module.trim(), confirmedOnly: true, limit: 15, minScore: 0 });
+  const known = await recallReviewed(`${input.module} ${input.about}`, { panel: siteKey(input.panel, config.baseUrl), module: input.module.trim(), confirmedOnly: true, limit: 15, minScore: 0 });
   if (known.length) log(`Remembered ${known.length} confirmed bug(s) from earlier runs of this module.`);
 
-  const intro = `Panel: ${input.panel}
+  const intro = `${input.panel === "others" ? `Application: ${config.baseUrl || "(address not given)"}${loginNeeded() ? "" : " (public site, tested without a login)"}` : `Panel: ${input.panel}`}
 Module: ${input.module.trim()}
 About the module (from the QA engineer):
 ${input.about.trim() || "(not given)"}
@@ -228,6 +231,7 @@ ${blocks.length ? "Module documents and design screenshots follow." : "No docume
   const suite: Suite = {
     id,
     panel: input.panel,
+    site,
     module: input.module.trim(),
     about: input.about.trim(),
     createdAt: new Date().toISOString(),
@@ -292,7 +296,7 @@ export async function listSuites() {
   for (const n of names.filter((f) => f.endsWith(".json")).sort().reverse()) {
     try {
       const s: Suite = JSON.parse(await fs.readFile(path.join(suitesDir(), n), "utf8"));
-      out.push({ id: s.id, panel: s.panel, module: s.module, createdAt: s.createdAt, cases: s.cases.length });
+      out.push({ id: s.id, panel: s.panel, site: s.site, module: s.module, createdAt: s.createdAt, cases: s.cases.length });
     } catch {
       // Ignore unreadable files.
     }

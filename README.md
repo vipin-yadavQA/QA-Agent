@@ -23,7 +23,7 @@ provider, including free ones (Gemini, Groq, OpenRouter) and fully local models 
 | **Bugs** | Findings of all runs, the same one listed once. Confirmed ones first, unreviewed ones marked. |
 | **Cost** | What this app's AI calls cost per month, job and run (owner only). |
 | **Saved tasks** | Every workflow that passes is remembered, with its data as editable fields. Rerun it later with new data in one click. |
-| **Multiple panels** | Separate URLs and logins for different roles of the app under test (e.g. admin, buyer, supplier). |
+| **Any web application** | Separate URLs and logins for the admin, buyer and supplier portals, plus **Others**: any other website, with an optional login and its own business rules. |
 | **Team access** | Share it on the office network or deploy it to a server. Teammates sign in with a team password; settings and AI keys need the admin password. |
 
 ### Built-in safety
@@ -60,7 +60,7 @@ On Windows you can double-click **`QA Agent.cmd`** instead; it starts the server
 Then, in the app:
 
 1. **Settings > AI provider**: pick a provider, paste the key, *Load models*, choose one, *Test connection*, *Save*.
-2. **Settings > Panel logins**: set each panel's URL, allowed hosts and test login.
+2. **Settings > Applications and logins**: set each application's address and test login. Use **Others** for any other website.
 3. **Test > Write test cases first**: upload the module's documents (PDF, Word, Excel .xlsx/.xlsm, CSV, TXT) and screenshots, review the cases, export to Excel or run them. An Excel or CSV test-case sheet uploaded with a task is run case by case.
 
 ---

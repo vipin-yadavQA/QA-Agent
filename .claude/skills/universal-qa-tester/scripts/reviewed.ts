@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { ReviewedFinding } from "../../../../src/memory.js";
+import { siteKey, type ReviewedFinding } from "../../../../src/memory.js";
 
 /** The findings of a reviewed run that have a decision, from results-all.json and review-decisions.json. */
 export function reviewedFindings(dir: string): ReviewedFinding[] {
@@ -17,7 +17,7 @@ export function reviewedFindings(dir: string): ReviewedFinding[] {
       if (!x || !d.title) return;
       out.push({
         run, id,
-        panel: all.panel ?? "unknown",
+        panel: siteKey(all.panel, all.baseUrl),
         module: all.module ?? all.feature ?? "unknown",
         title: d.title, expected: d.expected, actual: d.actual,
         severity: x.severity || d.severity,

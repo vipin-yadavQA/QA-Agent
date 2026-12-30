@@ -1,4 +1,4 @@
-import type { Panel } from "./config.js";
+import { othersRules, type Panel } from "./config.js";
 
 /**
  * Confirmed Pactap rules that every AI in a run must know: the one writing the cases, the testers and the
@@ -24,4 +24,8 @@ case's expected result and what other portal screens show:
 };
 
 /** The rules for a panel, ready to add to a system prompt; empty when it has none. */
-export const businessRules = (panel: Panel) => (RULES[panel] ? `\n${RULES[panel]}` : "");
+export function businessRules(panel: Panel): string {
+  const own = panel === "others" ? othersRules() : "";
+  if (own) return `\n\nBUSINESS RULES for this application, given by the QA engineer. They override the documents where the two differ:\n${own}`;
+  return RULES[panel] ? `\n${RULES[panel]}` : "";
+}

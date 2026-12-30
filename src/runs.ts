@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "./config.js";
 import { readLedger } from "./ledger.js";
-import { memoryUp, recallForFindings, type MemoryNote } from "./memory.js";
+import { memoryUp, recallForFindings, siteKey, type MemoryNote } from "./memory.js";
 
 /**
  * Finished runs from both testers: this app (.qa/reports) and the Claude Code skill (.qa/skill-runs).
@@ -43,6 +43,7 @@ interface Report {
   feature?: string;
   module?: string;
   panel?: string;
+  baseUrl?: string;
   startedAt?: string;
   finishedAt?: string;
   costUsd?: number;
@@ -56,6 +57,8 @@ export interface RunSummary {
   title: string;
   module: string;
   panel: string;
+  /** "others" only: the host that was tested. */
+  site: string;
   startedAt: string;
   finishedAt: string;
   pass: number;
@@ -71,6 +74,7 @@ export interface RunSummary {
 }
 export interface Bug {
   id: string;
+  site: string;
   severity: string;
   kind: string;
   title: string;
@@ -125,12 +129,14 @@ async function load(source: Source, id: string): Promise<{ run: RunSummary; bugs
   const results = r.results ?? [];
   const count = (s: string) => results.filter((x) => x.status === s).length;
   const module = r.module || r.feature || "(no module)";
+  const site = siteKey(r.panel, r.baseUrl).match(/^others-(.+)/)?.[1] ?? "";
   const startedAt = r.startedAt ?? st.mtime.toISOString();
   const bugs: Bug[] = results.flatMap((t, i) =>
     (t.discrepancies ?? []).map((d, j) => {
       const shot = (t.screenshots ?? []).find((s) => d.evidence && s.label === d.evidence)?.file.replace(/\\/g, "/");
       return {
         id: `${source}/${id}#${i}-${j}`,
+        site,
         severity: d.severity ?? "minor",
         kind: d.kind ?? "bug",
         title: d.title ?? "(no title)",
@@ -156,6 +162,7 @@ async function load(source: Source, id: string): Promise<{ run: RunSummary; bugs
     title: r.feature ?? id,
     module,
     panel: r.panel ?? "",
+    site,
     startedAt,
     finishedAt: r.finishedAt ?? startedAt,
     pass: count("pass"),
@@ -198,7 +205,7 @@ export async function listBugs(): Promise<Bug[]> {
   for (const { run, bugs } of await loadAll()) {
     if (run.hidden) continue;
     for (const b of bugs) {
-      const key = [b.panel, b.module, b.title].join("|").toLowerCase().replace(/\s+/g, " ");
+      const key = [b.panel, b.site, b.module, b.title].join("|").toLowerCase().replace(/\s+/g, " ");
       groups.set(key, [...(groups.get(key) ?? []), b]);
     }
   }
@@ -288,7 +295,7 @@ export async function reviewOf(source: string, id: string) {
   if (items.length && (await memoryUp())) {
     const notes = await recallForFindings(
       items.map((d) => ({ title: d.title ?? "", expected: d.expected, actual: d.actual })),
-      { panel: r.panel ?? "unknown", module: r.module ?? r.feature ?? "unknown", notRun: id },
+      { panel: siteKey(r.panel, r.baseUrl), module: r.module ?? r.feature ?? "unknown", notRun: id },
     );
     items.forEach((d, i) => (d.memory = notes[i]));
   }
@@ -300,6 +307,7 @@ export async function reviewOf(source: string, id: string) {
     title: r.feature ?? id,
     module: r.module ?? "",
     panel: r.panel ?? "",
+    site: siteKey(r.panel, r.baseUrl).replace(/^others-?/, ""),
     startedAt: r.startedAt ?? "",
     reviewedAt: old.reviewedAt ?? null,
     items,

@@ -54,7 +54,7 @@ function renderRuns() {
     const dl = `/api/reports/${encodeURIComponent(r.id)}/download?source=${r.source}&as=`;
     return `<tr data-id="${esc(r.id)}" data-source="${r.source}">
       <td class="muted nowrap">${esc(when(r.startedAt))}</td>
-      <td><strong>${esc(r.title)}</strong>${r.hidden ? ` <span class="tag">hidden</span>` : ""}<br><span class="muted">${esc(r.panel)} · ${r.source === "claude" ? "Claude Code" : "this app"}${r.documents ? ` · ${r.documents} document(s)` : ""}${owner && r.costUsd ? ` · $${r.costUsd.toFixed(2)}` : ""}</span></td>
+      <td><strong>${esc(r.title)}</strong>${r.hidden ? ` <span class="tag">hidden</span>` : ""}<br><span class="muted">${esc(appName(r))} · ${r.source === "claude" ? "Claude Code" : "this app"}${r.documents ? ` · ${r.documents} document(s)` : ""}${owner && r.costUsd ? ` · $${r.costUsd.toFixed(2)}` : ""}</span></td>
       <td>${counts.map(([s, n, t]) => `<span class="st-${s} nowrap">${n} ${t}</span>`).join(" · ")}</td>
       <td>${r.findings} <span class="muted">found</span></td>
       <td>${r.review === "done" ? `<span class="tag ok">Reviewed</span>` : r.review === "needed" ? `<span class="tag need">Needs review</span>` : ""}${owner && r.review !== "none" ? ` <a href="${reviewUrl(r)}">${r.review === "done" ? "Change" : "Review"}</a>` : ""}</td>
@@ -103,7 +103,7 @@ function renderBugs() {
     <details class="bug">
       <summary>
         <span><span class="sev sev-${esc(b.severity)}">${esc(b.severity)}</span></span>
-        <span><span class="t">${esc(b.title)}</span><br><span class="sub">${esc(b.module)} · ${esc(b.panel)} panel · ${esc(b.kind)}${b.seen > 1 ? ` · in ${b.seen} runs since ${esc(when(b.firstFound))}` : ""}</span></span>
+        <span><span class="t">${esc(b.title)}</span><br><span class="sub">${esc(b.module)} · ${esc(appName(b))} · ${esc(b.kind)}${b.seen > 1 ? ` · in ${b.seen} runs since ${esc(when(b.firstFound))}` : ""}</span></span>
         <span class="sub"><span class="tag ${b.confirmed ? "ok" : "need"}">${b.confirmed ? "Confirmed" : "Not reviewed"}</span> ${esc(when(b.foundAt))}</span>
       </summary>
       <div class="body">
@@ -170,7 +170,7 @@ function renderReview(fromDraft) {
   $("review").innerHTML = `
     <a href="#/runs">← Runs</a>
     <h2 style="margin:10px 0 2px;font-size:18px;text-transform:none;letter-spacing:0;color:var(--fg)">Review: ${esc(r.title)}</h2>
-    <p class="muted" style="margin:0">${esc(r.panel)} panel · ${esc(when(r.startedAt))} · <a href="${filesOf(r, "report.html")}" target="_blank" rel="noopener">current report</a>${r.reviewedAt ? ` · last reviewed ${esc(when(r.reviewedAt))}` : ""}${fromDraft ? " · your unsaved choices are back" : ""}</p>
+    <p class="muted" style="margin:0">${esc(appName(r))} · ${esc(when(r.startedAt))} · <a href="${filesOf(r, "report.html")}" target="_blank" rel="noopener">current report</a>${r.reviewedAt ? ` · last reviewed ${esc(when(r.reviewedAt))}` : ""}${fromDraft ? " · your unsaved choices are back" : ""}</p>
     <p>Untick every finding that is not a real bug. It is left out of the final report completely.</p>
     ${r.items.map((d) => `
       <div class="rev" data-id="${esc(d.id)}">

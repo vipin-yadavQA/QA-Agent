@@ -118,6 +118,33 @@ test("a whole address pasted as the login path is cut down to its path", async (
   assert.equal(panels.find((p: { panel: string }) => p.panel === "supplier").loginPath, "/auth/login");
 });
 
+test("Others takes any address, with or without a login, and never carries one site's settings to the next", async () => {
+  const save = async (body: object) => { const r = await call("admin", "/api/settings/others", body); return { status: r.status, ...r.json() }; };
+  const state = async () => (await call("admin", "/api/panels")).json().panels.find((p: { panel: string }) => p.panel === "others");
+  const before = (await call("admin", "/api/settings")).json().filter((p: { panel: string }) => p.panel !== "others");
+  assert.equal((await state()).ready, false);
+  let s = await save({ baseUrl: "https://one.example.com/app/#/home", needsLogin: false, username: "", rules: "Rule one." });
+  assert.deepEqual([s.baseUrl, s.startPath, s.allowedHosts, s.rules], ["https://one.example.com", "/app/#/home", "one.example.com", "Rule one."]);
+  assert.equal((await state()).ready, true);
+  assert.equal((await save({ baseUrl: "https://one.example.com", needsLogin: true, username: "u", password: "" })).status, 400);
+  s = await save({ baseUrl: "https://one.example.com", needsLogin: true, username: "u", password: "p", rules: "Rule one." });
+  assert.equal(s.hasPassword, true);
+  // The form still holds the first site's user, hosts and rules when only the address is changed.
+  const next = { baseUrl: "https://two.example.com", username: "u", password: "", allowedHosts: "one.example.com", rules: "Rule one." };
+  assert.equal((await save({ ...next, needsLogin: true })).status, 400);
+  s = await save({ ...next, needsLogin: false });
+  assert.deepEqual([s.username, s.hasPassword, s.allowedHosts, s.rules], ["", false, "two.example.com", ""]);
+  assert.equal((await save({ ...next, needsLogin: false, rules: "x".repeat(10_001) })).status, 400);
+  assert.deepEqual((await call("admin", "/api/settings")).json().filter((p: { panel: string }) => p.panel !== "others"), before);
+});
+
+test("the same finding on two other sites is listed as two bugs", async () => {
+  for (const site of ["one", "two"]) put("reports", `others-${site}`, [{ title: "t", status: "fail", actual: "x", discrepancies: [bug("Total is wrong")] }], { panel: "others", baseUrl: `https://${site}.example.com` });
+  const found = (await call("team", "/api/bugs")).json().filter((b: { title: string }) => b.title === "Total is wrong");
+  assert.deepEqual(found.map((b: { site: string }) => b.site).sort(), ["one.example.com", "two.example.com"]);
+  for (const site of ["one", "two"]) fs.rmSync(path.join(data, ".qa", "reports", `others-${site}`), { recursive: true });
+});
+
 test("a review of a run without case numbers removes exactly what was rejected and keeps the original", async () => {
   // A step log of another case must not be taken for this one's by its position.
   fs.mkdirSync(path.join(app, "timeline"));

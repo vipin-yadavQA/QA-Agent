@@ -1,5 +1,9 @@
 # Pactap business rules
 
+**Only for the Pactap portals (admin, buyer, supplier).** On `others` (any other web application) none of the rules
+below apply. Read `.qa/others-rules.md` instead, if it exists: the QA engineer wrote it in the app's Settings, and it
+overrides the documents. The general advice under "Counting lists" is still useful there.
+
 These are rules the Pactap team has confirmed. Apply them every time you write test cases, judge a result
 or write a discrepancy, on every portal and module, including the AI chatbot. They override your own
 reading of a screen's wording.
